@@ -145,9 +145,22 @@ jobs:
         if: env.MODE == 'eval'
         working-directory: ple
         run: |
+          set +e
           uv run python eval/run.py ../ple-harness --env-file local.env \
             --tasks "${{ matrix.task }}" --trials "${TRIALS}" \
-            --out "runs/${{ matrix.task }}" || echo "eval exited non-zero (see logs)"
+            --out "runs/${{ matrix.task }}"
+          rc=$?
+          # run.py exits 1 when a task has no measurement; a run that produced no results.json is a real failure.
+          if [ ! -f "runs/${{ matrix.task }}/results.json" ]; then
+            echo "::error::eval produced no results.json (exit $rc)"; exit 1
+          fi
+          python3 - "runs/${{ matrix.task }}/results.json" <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json, sys
+          r = json.load(open(sys.argv[1]))
+          print("### Dev-set result\n")
+          print("```json"); print(json.dumps(r, indent=1)[:6000]); print("```")
+          PY
+          [ "$rc" -eq 0 ] || echo "::warning::eval exited $rc (a task may be unmeasured; see results.json)"
 
       - name: Upload run output
         if: always() && env.MODE == 'eval'
