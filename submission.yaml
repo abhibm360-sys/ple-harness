@@ -1,0 +1,11 @@
+name: plumbline
+# The Google-sponsored model used for Stage 2 evaluation. Dev runs may override this
+# (see .github/workflows/dev-eval.yml); the write-up documents which models generated artifacts/.
+model_api: google-cloud/gemini-3.8-flash
+install: >-
+  uv venv --python 3.12 /opt/harness/venv
+  && uv pip install --python /opt/harness/venv/bin/python -r {src}/requirements.txt
+serve: /opt/harness/venv/bin/python {src}/serve.py
+env:
+  COMPACT_AT_TOKENS: "150000"
+  LOG_LEVEL: "info"

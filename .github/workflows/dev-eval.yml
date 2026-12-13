@@ -1,0 +1,146 @@
+name: dev-eval
+
+# Runs the PLE kit's checks and dev-set evaluation on GitHub-hosted runners.
+# Keys come from repository secrets and never enter the repository:
+#   GEMINI_API_KEY  Google AI Studio key, used for the harness model (dev runs) and as the judge
+#   HF_TOKEN        Hugging Face read token for the gated dataset google/physical-engineerings-last-exam
+#
+# mode=check  runs `kit check` (build, model connectivity, smoke, MCP).
+# mode=eval   runs eval/run.py on the given tasks, one task per job, and uploads runs/ as artifacts.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "check or eval"
+        required: true
+        default: check
+        type: choice
+        options: [check, eval]
+      model_api:
+        description: "Model for this run (dev runs may use gemini/<model>; submissions use google-cloud/<id>)"
+        required: true
+        default: gemini/gemini-3.8-flash
+      tasks:
+        description: "Comma-separated dev task ids, or 'all'"
+        required: false
+        default: ""
+      trials:
+        description: "Parallel tasks per job"
+        required: false
+        default: "1"
+
+env:
+  KIT_REF: main
+  HARBOR_VERSION: "0.20.0"
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.mk.outputs.matrix }}
+    steps:
+      - name: Build task matrix
+        id: mk
+        run: |
+          set -euo pipefail
+          MODE='${{ inputs.mode }}'
+          TASKS='${{ inputs.tasks }}'
+          if [ "$MODE" = "check" ]; then
+            echo 'matrix=["__check__"]' >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if [ -z "$TASKS" ] || [ "$TASKS" = "all" ]; then
+            git clone --depth 1 https://github.com/google-research/ple /tmp/ple
+            TASKS=$(python3 - <<'PY'
+          import re
+          ids = re.findall(r'^- id: (\S+)', open('/tmp/ple/eval/dev_set.yaml').read(), re.M)
+          print(','.join(ids))
+          PY
+          )
+          fi
+          JSON=$(python3 -c "import json,sys; print(json.dumps([t.strip() for t in sys.argv[1].split(',') if t.strip()]))" "$TASKS")
+          echo "matrix=$JSON" >> "$GITHUB_OUTPUT"
+          echo "Tasks: $JSON"
+
+  run:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        task: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo docker image prune -af >/dev/null 2>&1 || true
+          df -h / | tail -1
+
+      - name: Check out the entry
+        uses: actions/checkout@v4
+        with:
+          path: ple-harness
+          fetch-depth: 0
+
+      - name: Check out the kit
+        run: git clone --depth 1 --branch "$KIT_REF" https://github.com/google-research/ple ple
+
+      - name: Install uv and Harbor
+        uses: astral-sh/setup-uv@v5
+      - run: uv tool install "harbor==${HARBOR_VERSION}" --with websockets
+
+      - name: Set the model for this run
+        run: |
+          sed -i "s#^model_api: .*#model_api: ${{ inputs.model_api }}#" ple-harness/submission.yaml
+          grep '^model_api' ple-harness/submission.yaml
+          git -C ple-harness -c user.name=ci -c user.email=ci@local commit -qam "ci: model for this run" || true
+
+      - name: Write local.env from secrets
+        run: |
+          : "${GEMINI_API_KEY:?Add the GEMINI_API_KEY repository secret}"
+          : "${HF_TOKEN:?Add the HF_TOKEN repository secret}"
+          cat > ple/local.env <<EOF
+          GEMINI_API_KEY=${GEMINI_API_KEY}
+          HF_TOKEN=${HF_TOKEN}
+          JUDGE_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
+          JUDGE_API_KEY=${GEMINI_API_KEY}
+          JUDGE_MODEL=${JUDGE_MODEL}
+          EOF
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          JUDGE_MODEL: ${{ vars.JUDGE_MODEL || 'gemini-3.8-flash' }}
+
+      - name: kit check
+        if: inputs.mode == 'check'
+        working-directory: ple
+        run: uv run python -m kit check ../ple-harness --env-file local.env
+
+      - name: eval one dev task
+        if: inputs.mode == 'eval'
+        working-directory: ple
+        run: |
+          uv run python eval/run.py ../ple-harness --env-file local.env \
+            --tasks "${{ matrix.task }}" --trials "${{ inputs.trials }}" \
+            --out "runs/${{ matrix.task }}" || echo "eval exited non-zero (see logs)"
+
+      - name: Upload run output
+        if: always() && inputs.mode == 'eval'
+        uses: actions/upload-artifact@v4
+        with:
+          name: run-${{ matrix.task }}
+          path: |
+            ple/runs/**
+            !ple/runs/**/tasks/**
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Upload kit logs
+        if: always() && inputs.mode == 'check'
+        uses: actions/upload-artifact@v4
+        with:
+          name: kit-check-logs
+          path: ~/.cache/plebench/**/*.log
+          if-no-files-found: ignore
