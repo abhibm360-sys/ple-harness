@@ -9,6 +9,9 @@ name: dev-eval
 # mode=eval   runs eval/run.py on the given tasks, one task per job, and uploads runs/ as artifacts.
 
 on:
+  push:
+    branches: [main]
+    paths-ignore: ["artifacts/**", "README.md", "docs/**"]
   workflow_dispatch:
     inputs:
       mode:
@@ -33,6 +36,10 @@ on:
 env:
   KIT_REF: main
   HARBOR_VERSION: "0.20.0"
+  # On a push there are no inputs: run the check with the committed model_api.
+  MODE: ${{ inputs.mode || 'check' }}
+  MODEL_API: ${{ inputs.model_api || 'gemini/gemini-3.8-flash' }}
+  TRIALS: ${{ inputs.trials || '1' }}
 
 jobs:
   plan:
@@ -44,7 +51,7 @@ jobs:
         id: mk
         run: |
           set -euo pipefail
-          MODE='${{ inputs.mode }}'
+          MODE="$MODE"
           TASKS='${{ inputs.tasks }}'
           if [ "$MODE" = "check" ]; then
             echo 'matrix=["__check__"]' >> "$GITHUB_OUTPUT"; exit 0
@@ -93,14 +100,14 @@ jobs:
 
       - name: Set the model for this run
         run: |
-          sed -i "s#^model_api: .*#model_api: ${{ inputs.model_api }}#" ple-harness/submission.yaml
+          sed -i "s#^model_api: .*#model_api: ${MODEL_API}#" ple-harness/submission.yaml
           grep '^model_api' ple-harness/submission.yaml
           git -C ple-harness -c user.name=ci -c user.email=ci@local commit -qam "ci: model for this run" || true
 
       - name: Write local.env from secrets
         run: |
           : "${GEMINI_API_KEY:?Add the GEMINI_API_KEY repository secret}"
-          : "${HF_TOKEN:?Add the HF_TOKEN repository secret}"
+          if [ "$MODE" = "eval" ]; then : "${HF_TOKEN:?Add the HF_TOKEN repository secret (needed for the dev-set evaluation)}"; fi
           cat > ple/local.env <<EOF
           GEMINI_API_KEY=${GEMINI_API_KEY}
           HF_TOKEN=${HF_TOKEN}
@@ -114,20 +121,20 @@ jobs:
           JUDGE_MODEL: ${{ vars.JUDGE_MODEL || 'gemini-3.8-flash' }}
 
       - name: kit check
-        if: inputs.mode == 'check'
+        if: env.MODE == 'check'
         working-directory: ple
         run: uv run python -m kit check ../ple-harness --env-file local.env
 
       - name: eval one dev task
-        if: inputs.mode == 'eval'
+        if: env.MODE == 'eval'
         working-directory: ple
         run: |
           uv run python eval/run.py ../ple-harness --env-file local.env \
-            --tasks "${{ matrix.task }}" --trials "${{ inputs.trials }}" \
+            --tasks "${{ matrix.task }}" --trials "${TRIALS}" \
             --out "runs/${{ matrix.task }}" || echo "eval exited non-zero (see logs)"
 
       - name: Upload run output
-        if: always() && inputs.mode == 'eval'
+        if: always() && env.MODE == 'eval'
         uses: actions/upload-artifact@v4
         with:
           name: run-${{ matrix.task }}
@@ -138,7 +145,7 @@ jobs:
           retention-days: 30
 
       - name: Upload kit logs
-        if: always() && inputs.mode == 'check'
+        if: always() && env.MODE == 'check'
         uses: actions/upload-artifact@v4
         with:
           name: kit-check-logs
