@@ -120,10 +120,26 @@ jobs:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           JUDGE_MODEL: ${{ vars.JUDGE_MODEL || 'gemini-3.8-flash' }}
 
+      - name: List Gemini models available to this key (names only)
+        if: startsWith(env.MODEL_API, 'gemini/')
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          curl -sS -H "x-goog-api-key: ${GEMINI_API_KEY}" \
+            "https://generativelanguage.googleapis.com/v1beta/models?pageSize=200" \
+          | python3 -c 'import json,sys; d=json.load(sys.stdin); [print(m["name"].removeprefix("models/"), "|", ",".join(m.get("supportedGenerationMethods", []))) for m in d.get("models", [])]; print("error:", d.get("error")) if "error" in d else None' \
+          | grep -Ei "gemini|gemma|error" || echo "(could not list models)"
+
       - name: kit check
         if: env.MODE == 'check'
         working-directory: ple
-        run: uv run python -m kit check ../ple-harness --env-file local.env
+        run: |
+          for attempt in 1 2 3; do
+            if uv run python -m kit check ../ple-harness --env-file local.env; then exit 0; fi
+            echo "kit check failed (attempt $attempt); retrying in 90 s in case the model endpoint was overloaded"
+            sleep 90
+          done
+          exit 1
 
       - name: eval one dev task
         if: env.MODE == 'eval'
