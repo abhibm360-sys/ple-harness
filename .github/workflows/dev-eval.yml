@@ -162,6 +162,23 @@ jobs:
           PY
           [ "$rc" -eq 0 ] || echo "::warning::eval exited $rc (a task may be unmeasured; see results.json)"
 
+      - name: Show harness logs
+        if: always() && env.MODE == 'eval'
+        working-directory: ple
+        run: |
+          shopt -s nullglob globstar
+          for d in runs/${{ matrix.task }}/attempt*/jobs/dev/*/agent; do
+            echo "::group::$d (file list)"; ls -la "$d"; echo "::endgroup::"
+            for f in "$d"/serve.log "$d"/*.txt; do
+              [ -f "$f" ] || continue
+              echo "::group::tail of $f"; tail -n 150 "$f"; echo "::endgroup::"
+            done
+            [ -f "$d/egress.log" ] && { echo "::group::tail of $d/egress.log"; tail -n 40 "$d/egress.log"; echo "::endgroup::"; }
+          done
+          for f in runs/${{ matrix.task }}/attempt*/jobs/dev/*/result.json; do
+            echo "::group::$f"; python3 -c "import json,sys; r=json.load(open(sys.argv[1])); print(json.dumps({k:r.get(k) for k in ('exception_info','agent_result','verifier_result')}, indent=1, default=str)[:4000])" "$f"; echo "::endgroup::"
+          done
+
       - name: Upload run output
         if: always() && env.MODE == 'eval'
         uses: actions/upload-artifact@v4
