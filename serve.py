@@ -26,7 +26,12 @@ Optional environment variables: `MAX_OUTPUT_TOKENS` (default `32000`),
 for Claude, GLM, GPT-6 and DeepSeek-V4, `high` for other models), and, for
 small-context models, `TOOL_RESULT_CHARS` (`30000`), `DIRECT_MCP_CHARS`
 (`40000`), `KEEP_RECENT_RESULTS` (`12`), `NOTES_MIN_TURNS` (`10`) and
-`RETRY_WAITS` (`5,15,30,60,120`).
+`RETRY_WAITS` (`5,15,30,60,120`). For an endpoint that limits input tokens per
+minute: `PROMPT_CEILING` (estimated tokens a request may hold; over it the
+conversation is compacted before the call), `NOTES_INPUT_CHARS` (characters of
+earlier turns the notes call reads), `WRITE_NUDGE_AT` (share of the time after
+which an agent that has written nothing is told to write its deliverables) and
+`MAX_TASK_MIN` (a shorter time limit than the task's own, for test runs).
 """
 
 from __future__ import annotations
@@ -37,6 +42,7 @@ import os
 import posixpath
 import re
 import sys
+import time
 import types
 from typing import Any
 
@@ -70,6 +76,20 @@ MAX_TOOLS = 128
 KEEP_RECENT_RESULTS = int(os.environ.get("KEEP_RECENT_RESULTS", "12"))
 # the fewest turns worth replacing with notes (a small context fills in fewer turns)
 NOTES_MIN_TURNS = int(os.environ.get("NOTES_MIN_TURNS", "10"))
+# An endpoint that limits input tokens per minute refuses, every time, a request
+# larger than that limit. Over PROMPT_CEILING estimated tokens (0: no ceiling)
+# the conversation is compacted before the call is sent.
+PROMPT_CEILING = int(os.environ.get("PROMPT_CEILING", "0"))
+# The notes call reads the earlier turns as a transcript of at most this many
+# characters (0: it reads the turns themselves, which may be as large as the
+# conversation that needed compacting).
+NOTES_INPUT_CHARS = int(os.environ.get("NOTES_INPUT_CHARS", "0"))
+# After this share of the time (0: never), an agent that has not called
+# write_file or edit_file is told once to write its deliverables.
+WRITE_NUDGE_AT = float(os.environ.get("WRITE_NUDGE_AT", "0"))
+# A time limit shorter than the task's own (0: none), for runs on machines that
+# stop before the task's limit.
+MAX_TASK_MIN = float(os.environ.get("MAX_TASK_MIN", "0"))
 FINISH_MARGIN_SEC = 180
 # waits before retrying a failed model call; RETRY_WAITS (comma-separated seconds) overrides them, for
 # endpoints that turn requests away for minutes at a time when busy
@@ -337,15 +357,18 @@ def unique_name(name: str, taken: Any) -> str:
 
 
 def visible(text: str) -> str:
-  """Strips `<think>...</think>` reasoning blocks from `text`.
+  """Strips `<think>` and `<thought>` reasoning blocks from `text`.
 
   Args:
     text: Assistant response content string.
 
   Returns:
-    The trimmed response text with inline `<think>` blocks removed.
+    The trimmed response text with inline reasoning blocks removed (Gemma
+    writes `<thought>`; an unclosed block runs to the end).
   """
-  return re.sub(r"<think>.*?(</think>|$)", "", text or "", flags=re.S).strip()
+  return re.sub(
+      r"<(think|thought)>.*?(</\1>|$)", "", text or "", flags=re.S
+  ).strip()
 
 
 def extra_fields(part: Any, known: set[str]) -> dict[str, Any]:
@@ -836,7 +859,14 @@ class Agent:
       The final summary message produced by the agent.
     """
     mcp = await self.connect_mcp()
+    if MAX_TASK_MIN > 0:
+      end = time.monotonic() + MAX_TASK_MIN * 60
+      deadline = self.session.deadline
+      self.session.deadline = end if deadline is None else min(deadline, end)
     left = self.session.time_left()
+    # for the write reminder: the time at the start, and whether a file was
+    # written with write_file or edit_file
+    self.total, self.wrote, self.reminded = left, False, False
     # time kept for the final summary: FINISH_MARGIN_SEC, or a quarter of a
     # short task's time
     self.finish_margin = (
@@ -861,6 +891,8 @@ class Agent:
       left = self.session.time_left()
       if left is not None and left < self.finish_margin:
         return await self.finish("Time is almost up.")
+      if PROMPT_CEILING:
+        await self.fit()
       try:
         reply = await self.complete(head=head)
       except OutOfTime:
@@ -906,6 +938,8 @@ class Agent:
         continue
       nudges, head = 0, ""
       for call, args in zip(reply.calls.values(), arguments):
+        if call["name"] in ("write_file", "edit_file"):
+          self.wrote = True
         result = (
             await self.run_tool(call["name"], args)
             if isinstance(args, dict)
@@ -922,6 +956,20 @@ class Agent:
       left = self.session.time_left()
       if left is not None:
         self.messages[-1]["content"] += f"\n[{int(left // 60)} minutes left]"
+        if (
+            WRITE_NUDGE_AT
+            and self.total
+            and not (self.wrote or self.reminded)
+            and left < self.total * (1 - WRITE_NUDGE_AT)
+        ):
+          self.reminded = True
+          self.messages[-1]["content"] += (
+              f"\n[More than {WRITE_NUDGE_AT:.0%} of your time is gone and no"
+              " file has been written with write_file or edit_file. Unless"
+              " your deliverables already exist, write a complete first"
+              " version of each one now, where and in the format the task"
+              " asks for, and improve it afterwards.]"
+          )
       if self.prompt_tokens > self.compact_at():
         await self.compact()
 
@@ -1705,10 +1753,12 @@ class Agent:
     if cuts:
       await self.session.log(f"context: cut {len(cuts)} old tool results")
       self.prompt_tokens = self.estimate_prompt_tokens()
-      if (
-          not force
-          or not self.context_window
-          or self.prompt_tokens <= self.compact_at()
+      # done if that was enough; a forced compaction with an unknown window
+      # cannot tell, so it leaves the rest to the next error. (Stopping here
+      # whenever a result was cut let a conversation that cuts one result a
+      # turn grow without ever reaching the notes.)
+      if self.prompt_tokens <= self.compact_at() or (
+          force and not self.context_window
       ):
         return True
     cut = len(self.messages) - 6
@@ -1718,12 +1768,23 @@ class Agent:
       cut -= 1
     if cut < NOTES_MIN_TURNS:  # too few turns to be worth a notes call
       return bool(cuts)
+    if NOTES_INPUT_CHARS:
+      # the turns as a bounded transcript, so the notes call itself fits
+      request = self.messages[:2] + [{
+          "role": "user",
+          "content": (
+              self.transcript(self.messages[2:cut], NOTES_INPUT_CHARS)
+              + "\n\n"
+              + SUMMARY_PROMPT
+              + " Keep the notes under 500 words."
+          ),
+      }]
+    else:
+      request = self.messages[:cut] + [
+          {"role": "user", "content": SUMMARY_PROMPT}
+      ]
     try:
-      notes = await self.stream(
-          self.messages[:cut] + [{"role": "user", "content": SUMMARY_PROMPT}],
-          "none",
-          self.finish_margin,
-      )
+      notes = await self.stream(request, "none", self.finish_margin)
     except (openai.APIError, StreamCut, asyncio.TimeoutError) as exc:
       await self.session.log(
           f"context: notes failed ({str(exc)[:200] or 'out of time'})"
@@ -1741,6 +1802,8 @@ class Agent:
           "context: the notes came back empty, so the turns are kept"
       )
       return bool(cuts)
+    if NOTES_INPUT_CHARS and len(text) > NOTES_INPUT_CHARS // 3:
+      text = clip(text, NOTES_INPUT_CHARS // 3)
     if notes.finish == "length":
       text += "\n[the notes were cut off at the output limit]"
     self.messages = (
@@ -1758,6 +1821,73 @@ class Agent:
     await self.session.log(f"context: replaced {cut - 2} messages with notes")
     self.prompt_tokens = self.estimate_prompt_tokens()
     return True
+
+  @staticmethod
+  def transcript(messages: list[dict[str, Any]], limit: int) -> str:
+    """Renders `messages` as plain text of at most about `limit` characters.
+
+    Earlier notes are kept whole; then the latest steps, each clipped, as many
+    as fit. Reasoning is left out.
+
+    Args:
+      messages: The turns the notes will replace.
+      limit: Characters the transcript may hold.
+
+    Returns:
+      The transcript, oldest first.
+    """
+    notes, steps = "", []
+    for m in messages:
+      content = m.get("content")
+      if not isinstance(content, str):
+        content = json.dumps(content, default=str) if content else ""
+      if m["role"] == "user" and content.startswith("Your notes on the work"):
+        notes = clip(content, limit // 3)
+        continue
+      if m["role"] == "assistant":
+        text = visible(content)
+        calls = "; ".join(
+            f"{f.get('name', '')}({clip(str(f.get('arguments', '')), 400)})"
+            for f in (c.get("function") or {} for c in m.get("tool_calls") or [])
+        )
+        steps.append(
+            "You: "
+            + clip(text, 800)
+            + (("\nCalled: " + calls) if calls else "")
+        )
+      elif m["role"] == "tool":
+        steps.append("Result: " + clip(content, 900))
+      else:
+        steps.append("User: " + clip(content, 900))
+    kept, size = [], len(notes)
+    for step in reversed(steps):
+      if size + len(step) > limit:
+        break
+      kept.append(step)
+      size += len(step) + 2
+    gone = len(steps) - len(kept)
+    return "\n\n".join(
+        ["Earlier turns, summarized for the notes:"]
+        + ([notes] if notes else [])
+        + ([f"[... {gone} earlier steps left out ...]"] if gone else [])
+        + kept[::-1]
+    )
+
+  async def fit(self) -> None:
+    """Compacts until the prompt is under `PROMPT_CEILING`, or nothing is left.
+
+    Over a per-minute input token limit a request is refused however often it
+    is retried, so it is not sent at that size.
+    """
+    for _ in range(4):
+      size = self.estimate_prompt_tokens()
+      if size <= PROMPT_CEILING:
+        return
+      await self.session.log(
+          f"context: about {size} tokens, over the {PROMPT_CEILING} ceiling"
+      )
+      if not (await self.compact(force=True) or self.cut_unread()):
+        return
 
   def cut_unread(self) -> bool:
     """Truncates unread tool results as a last resort when context is full.

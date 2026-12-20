@@ -7,13 +7,19 @@ install: >-
   && uv pip install --python /opt/harness/venv/bin/python -r {src}/requirements.txt
 serve: /opt/harness/venv/bin/python {src}/serve.py
 env:
-  # A small-context configuration: every request stays well under ~12K input tokens, the free tier's
-  # per-minute limit for Gemma 4 26B, by compacting early and keeping tool output short.
-  COMPACT_AT_TOKENS: "9000"
-  TOOL_RESULT_CHARS: "6000"
-  DIRECT_MCP_CHARS: "6000"
-  KEEP_RECENT_RESULTS: "4"
+  # A small-context configuration. The free tier allows Gemma 4 26B 16K input tokens a minute, and a
+  # request larger than that is refused every time, so every request stays near 10K: compact from 8K,
+  # never send more than 10K (estimated), keep tool output short, and write notes from a bounded
+  # transcript so the notes call fits too.
+  COMPACT_AT_TOKENS: "8000"
+  PROMPT_CEILING: "10000"
+  NOTES_INPUT_CHARS: "24000"
+  TOOL_RESULT_CHARS: "5000"
+  DIRECT_MCP_CHARS: "5000"
+  KEEP_RECENT_RESULTS: "3"
   NOTES_MIN_TURNS: "6"
   MAX_OUTPUT_TOKENS: "8000"
+  # a small model reads for hours without writing: after 35% of the time, remind it once
+  WRITE_NUDGE_AT: "0.35"
   RETRY_WAITS: "10,30,60,120,240"
   LOG_LEVEL: "info"

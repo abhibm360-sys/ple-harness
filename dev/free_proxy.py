@@ -10,7 +10,12 @@ OpenAI-compatible endpoint and keeps within the free tier:
 - Paces requests per model under the free per-minute limits (requests and input tokens), so a busy
   minute waits here instead of failing.
 - Retries 429 / 5xx / connection errors with backoff, honouring the server's retry delay; a daily
-  quota (retry delay over 15 minutes) is passed back to the caller.
+  quota (retry delay over 15 minutes) is passed back to the caller. Retries stop when the caller
+  has hung up, and after FREE_RETRY_SEC (default 600 s, under the harness's 900 s client timeout),
+  so a request the caller gave up on is not still being retried beside its replacement.
+- A request larger than the model's per-minute input-token limit can never be served on the free
+  tier, so it is refused at once as a 400 "prompt is too long" error, which the harness answers by
+  compacting its conversation.
 - Drops request parameters the upstream model rejects (as the kit's own proxy does with
   `drop_params`), remembering them per model.
 
@@ -42,7 +47,7 @@ MODELS = {
     "gemini-3.1-flash-lite": ("gemini-3.1-flash-lite", 14, 240000),
 }
 CHARS_PER_TOKEN = 3.2  # conservative: JSON and code tokenize densely
-MAX_RETRY_SEC = int(os.environ.get("FREE_RETRY_SEC", "1800"))
+MAX_RETRY_SEC = int(os.environ.get("FREE_RETRY_SEC", "600"))
 BACKOFF = (10, 20, 40, 60, 90, 120)
 DAILY = 900  # a retry delay longer than this means the day's quota is gone
 PARAM_RE = re.compile(r"\b([a-z_]{4,})\b")
@@ -90,11 +95,17 @@ async def chat(request: web.Request) -> web.StreamResponse:
     served = str(body.get("model", "")).removesuffix("-judge")
     if served not in MODELS:
         return web.json_response({"error": {"message": f"model {served!r} is not served here"}}, status=404)
-    upstream, _, _ = MODELS[served]
+    upstream, _, tpm = MODELS[served]
     body["model"] = upstream
     for p in DROPPED[served]:
         body.pop(p, None)
     tokens = int(len(json.dumps({"m": body.get("messages"), "t": body.get("tools")})) / CHARS_PER_TOKEN)
+    if tokens > tpm:
+        log(f"{served} ~{tokens} tok refused: over the {tpm} input tokens per minute")
+        message = (f"prompt is too long: {tokens} tokens (estimated), more than the {tpm} input tokens "
+                   "per minute the free tier allows for this model")
+        return web.json_response({"error": {"message": message, "type": "invalid_request_error",
+                                            "code": "context_length_exceeded"}}, status=400)
     stream = bool(body.get("stream"))
     deadline = time.monotonic() + MAX_RETRY_SEC
     waits = iter(BACKOFF)
@@ -102,6 +113,9 @@ async def chat(request: web.Request) -> web.StreamResponse:
     session: ClientSession = request.app["session"]
     while True:
         attempt += 1
+        if request.transport is None or request.transport.is_closing():
+            log(f"{served}: the caller hung up; not retrying")
+            return web.Response(status=499)
         waited = await PACES[served].wait(tokens)
         try:
             resp = await session.post(UPSTREAM, json=body, headers={"Authorization": f"Bearer {KEY}"})
@@ -110,7 +124,8 @@ async def chat(request: web.Request) -> web.StreamResponse:
         else:
             status = resp.status
             text = "" if status == 200 else await resp.text()
-        log(f"{served} ~{tokens} tok paced {waited:.0f}s attempt {attempt} -> {status}")
+        why = "" if status == 200 else " " + re.sub(r"\s+", " ", text)[:160]
+        log(f"{served} ~{tokens} tok paced {waited:.0f}s attempt {attempt} -> {status}{why}")
         if status == 200:
             break
         if status == 400:
