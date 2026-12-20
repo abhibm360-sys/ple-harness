@@ -1,0 +1,67 @@
+name: probe
+
+# Checks what the free Gemini API key can do for the dev runs: Gemma 4 26B tool calls
+# (OpenAI-compatible and native endpoints) and a judge model. Runs on a push to the `probe` branch.
+
+on:
+  push:
+    branches: [probe]
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      KEY: ${{ secrets.GEMINI_API_KEY }}
+    steps:
+      - name: OpenAI-compatible chat completions with a tool (Gemma 4 26B)
+        run: |
+          cat > req.json <<'EOF'
+          {"model": "gemma-4-26b-a4b-it",
+           "messages": [{"role": "system", "content": "You are a careful engineering assistant. Use tools when they help."},
+                        {"role": "user", "content": "List the files in /app, then tell me how many there are."}],
+           "tools": [{"type": "function", "function": {"name": "bash", "description": "Run a shell command and return its output.",
+                      "parameters": {"type": "object", "properties": {"command": {"type": "string"}}, "required": ["command"]}}}],
+           "tool_choice": "auto", "max_tokens": 800}
+          EOF
+          curl -sS -w '\nHTTP %{http_code}\n' -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
+            https://generativelanguage.googleapis.com/v1beta/openai/chat/completions -d @req.json | head -c 3000
+
+      - name: Same request, streamed
+        run: |
+          python3 -c "import json; d=json.load(open('req.json')); d['stream']=True; d['stream_options']={'include_usage': True}; json.dump(d, open('req_s.json','w'))"
+          curl -sS -N -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
+            https://generativelanguage.googleapis.com/v1beta/openai/chat/completions -d @req_s.json | head -c 3000
+
+      - name: Tool result turn (second step of a tool loop)
+        run: |
+          cat > req2.json <<'EOF'
+          {"model": "gemma-4-26b-a4b-it",
+           "messages": [{"role": "user", "content": "List the files in /app, then tell me how many there are."},
+                        {"role": "assistant", "content": null, "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "bash", "arguments": "{\"command\": \"ls /app\"}"}}]},
+                        {"role": "tool", "tool_call_id": "call_1", "content": "calc.py\nreport.md\ndata.csv"}],
+           "tools": [{"type": "function", "function": {"name": "bash", "description": "Run a shell command.",
+                      "parameters": {"type": "object", "properties": {"command": {"type": "string"}}, "required": ["command"]}}}],
+           "max_tokens": 400}
+          EOF
+          curl -sS -w '\nHTTP %{http_code}\n' -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
+            https://generativelanguage.googleapis.com/v1beta/openai/chat/completions -d @req2.json | head -c 2000
+
+      - name: Native generateContent with a function declaration (Gemma 4 26B)
+        run: |
+          cat > nat.json <<'EOF'
+          {"contents": [{"role": "user", "parts": [{"text": "List the files in /app using the bash tool."}]}],
+           "tools": [{"functionDeclarations": [{"name": "bash", "description": "Run a shell command.",
+                      "parameters": {"type": "object", "properties": {"command": {"type": "string"}}, "required": ["command"]}}]}]}
+          EOF
+          curl -sS -w '\nHTTP %{http_code}\n' -H "x-goog-api-key: $KEY" -H 'Content-Type: application/json' \
+            "https://generativelanguage.googleapis.com/v1beta/models/gemma-4-26b-a4b-it:generateContent" -d @nat.json | head -c 2000
+
+      - name: Judge candidates (no tools)
+        run: |
+          for m in gemini-3.5-flash-lite gemini-3.1-flash-lite gemma-4-31b-it; do
+            echo "== $m"
+            curl -sS -w '\nHTTP %{http_code}\n' -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
+              https://generativelanguage.googleapis.com/v1beta/openai/chat/completions \
+              -d "{\"model\": \"$m\", \"messages\": [{\"role\": \"user\", \"content\": \"Reply with the single word OK.\"}], \"max_tokens\": 20}" | head -c 800
+          done
