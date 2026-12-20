@@ -85,8 +85,20 @@ PROMPT_CEILING = int(os.environ.get("PROMPT_CEILING", "0"))
 # conversation that needed compacting).
 NOTES_INPUT_CHARS = int(os.environ.get("NOTES_INPUT_CHARS", "0"))
 # After this share of the time (0: never), an agent that has not called
-# write_file or edit_file is told once to write its deliverables.
+# write_file or edit_file under files/ is told once to write its deliverables.
 WRITE_NUDGE_AT = float(os.environ.get("WRITE_NUDGE_AT", "0"))
+
+
+def wrote_deliverable(args) -> bool:
+  """True if a write_file/edit_file call targets the task's output folder.
+
+  Graders read deliverables from files/, so a helper script written elsewhere
+  (e.g. extract_text.py in the work folder) must not count as "has written".
+  """
+  if not isinstance(args, dict):
+    return False
+  parts = str(args.get("path", "")).replace("\\", "/").split("/")
+  return "files" in parts
 # A time limit shorter than the task's own (0: none), for runs on machines that
 # stop before the task's limit.
 MAX_TASK_MIN = float(os.environ.get("MAX_TASK_MIN", "0"))
@@ -938,7 +950,7 @@ class Agent:
         continue
       nudges, head = 0, ""
       for call, args in zip(reply.calls.values(), arguments):
-        if call["name"] in ("write_file", "edit_file"):
+        if call["name"] in ("write_file", "edit_file") and wrote_deliverable(args):
           self.wrote = True
         result = (
             await self.run_tool(call["name"], args)
