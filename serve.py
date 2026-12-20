@@ -22,8 +22,11 @@ message. Calls go to the Chat Completions API, or to the Responses API for
 OpenAI's GPT-6 models (`RESPONSES_MODELS`).
 
 Optional environment variables: `MAX_OUTPUT_TOKENS` (default `32000`),
-`COMPACT_AT_TOKENS` (default `150000`), and `REASONING_EFFORT` (default `max`
-for Claude, GLM, GPT-6 and DeepSeek-V4, `high` for other models).
+`COMPACT_AT_TOKENS` (default `150000`), `REASONING_EFFORT` (default `max`
+for Claude, GLM, GPT-6 and DeepSeek-V4, `high` for other models), and, for
+small-context models, `TOOL_RESULT_CHARS` (`30000`), `DIRECT_MCP_CHARS`
+(`40000`), `KEEP_RECENT_RESULTS` (`12`), `NOTES_MIN_TURNS` (`10`) and
+`RETRY_WAITS` (`5,15,30,60,120`).
 """
 
 from __future__ import annotations
@@ -59,14 +62,20 @@ RESPONSES_ONLY = re.compile(
 # (marked()); other models cache on their own.
 CACHE_MARK = "claude" in MODEL.lower()
 COMPACT_AT_TOKENS = int(os.environ.get("COMPACT_AT_TOKENS", "150000"))
-TOOL_RESULT_CHARS = 30_000
+TOOL_RESULT_CHARS = int(os.environ.get("TOOL_RESULT_CHARS", "30000"))
 # MCP tools are offered as functions up to this many characters of JSON in all
-DIRECT_MCP_CHARS = 40_000
+DIRECT_MCP_CHARS = int(os.environ.get("DIRECT_MCP_CHARS", "40000"))
 # functions one request may offer (OpenAI's limit), the built-in four included
 MAX_TOOLS = 128
-KEEP_RECENT_RESULTS = 12
+KEEP_RECENT_RESULTS = int(os.environ.get("KEEP_RECENT_RESULTS", "12"))
+# the fewest turns worth replacing with notes (a small context fills in fewer turns)
+NOTES_MIN_TURNS = int(os.environ.get("NOTES_MIN_TURNS", "10"))
 FINISH_MARGIN_SEC = 180
-RETRY_WAITS = (5, 15, 30, 60, 120)
+# waits before retrying a failed model call; RETRY_WAITS (comma-separated seconds) overrides them, for
+# endpoints that turn requests away for minutes at a time when busy
+RETRY_WAITS = tuple(
+    int(w) for w in (os.environ.get("RETRY_WAITS") or "5,15,30,60,120").split(",") if w.strip()
+)
 # How endpoints word an error saying the conversation no longer fits (xAI's:
 # "maximum prompt length is N but the request contains M tokens"). OpenAI's
 # error for too many tools ("'tools': array too long") does not match.
@@ -1707,7 +1716,7 @@ class Agent:
     # the notes
     while cut > 3 and self.messages[cut]["role"] == "tool":
       cut -= 1
-    if cut < 10:  # too few turns to be worth a notes call
+    if cut < NOTES_MIN_TURNS:  # too few turns to be worth a notes call
       return bool(cuts)
     try:
       notes = await self.stream(

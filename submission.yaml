@@ -1,11 +1,19 @@
 name: plumbline
-# The Google-sponsored model used for Stage 2 evaluation. Dev runs may override this
-# (see .github/workflows/dev-eval.yml); the write-up documents which models generated artifacts/.
-model_api: google-cloud/gemini-3.8-flash
+# The Google-sponsored model used for Stage 2 evaluation. Dev runs use the same model, served locally from a
+# free Google AI Studio key by dev/free_proxy.py (see README); the write-up documents this.
+model_api: google-cloud/gemma-4-26b
 install: >-
   uv venv --python 3.12 /opt/harness/venv
   && uv pip install --python /opt/harness/venv/bin/python -r {src}/requirements.txt
 serve: /opt/harness/venv/bin/python {src}/serve.py
 env:
-  COMPACT_AT_TOKENS: "150000"
+  # A small-context configuration: every request stays well under ~12K input tokens, the free tier's
+  # per-minute limit for Gemma 4 26B, by compacting early and keeping tool output short.
+  COMPACT_AT_TOKENS: "9000"
+  TOOL_RESULT_CHARS: "6000"
+  DIRECT_MCP_CHARS: "6000"
+  KEEP_RECENT_RESULTS: "4"
+  NOTES_MIN_TURNS: "6"
+  MAX_OUTPUT_TOKENS: "8000"
+  RETRY_WAITS: "10,30,60,120,240"
   LOG_LEVEL: "info"

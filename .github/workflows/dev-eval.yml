@@ -10,7 +10,7 @@ name: dev-eval
 
 on:
   push:
-    branches: [main]
+    branches: [main, "eval/**"]
     paths-ignore: ["artifacts/**", "README.md", "docs/**"]
   workflow_dispatch:
     inputs:
@@ -21,9 +21,9 @@ on:
         type: choice
         options: [check, eval]
       model_api:
-        description: "Model for this run (dev runs may use gemini/<model>; submissions use google-cloud/<id>)"
+        description: "Model for this run (google-cloud/<id> runs through dev/free_proxy.py on the free key)"
         required: true
-        default: gemini/gemini-3.8-flash
+        default: google-cloud/gemma-4-26b
       tasks:
         description: "Comma-separated dev task ids, or 'all'"
         required: false
@@ -32,27 +32,49 @@ on:
         description: "Parallel tasks per job"
         required: false
         default: "1"
+      parallel:
+        description: "Jobs at once (they share the free per-minute quota)"
+        required: false
+        default: "2"
+
+# A push to a branch named eval/<anything> runs the request in .github/eval-request.env (MODE, MODEL_API,
+# TASKS, TRIALS, PARALLEL), so runs can be started without the Actions UI. Runs queue: they share one quota.
+concurrency:
+  group: dev-eval-${{ github.ref == 'refs/heads/main' && 'check' || 'eval' }}
+  cancel-in-progress: false
 
 env:
   KIT_REF: main
   HARBOR_VERSION: "0.20.0"
   # On a push there are no inputs: run the check with the committed model_api.
   MODE: ${{ inputs.mode || 'check' }}
-  MODEL_API: ${{ inputs.model_api || 'gemini/gemini-3.8-flash' }}
+  MODEL_API: ${{ inputs.model_api || 'google-cloud/gemma-4-26b' }}
   TRIALS: ${{ inputs.trials || '1' }}
+  PARALLEL: ${{ inputs.parallel || '2' }}
 
 jobs:
   plan:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.mk.outputs.matrix }}
+      mode: ${{ steps.mk.outputs.mode }}
+      model_api: ${{ steps.mk.outputs.model_api }}
+      trials: ${{ steps.mk.outputs.trials }}
+      parallel: ${{ steps.mk.outputs.parallel }}
     steps:
+      - uses: actions/checkout@v4
+        if: startsWith(github.ref, 'refs/heads/eval/')
       - name: Build task matrix
         id: mk
         run: |
           set -euo pipefail
-          MODE="$MODE"
           TASKS='${{ inputs.tasks }}'
+          if [ -f .github/eval-request.env ] && [[ "$GITHUB_REF" == refs/heads/eval/* ]]; then
+            set -a; . .github/eval-request.env; set +a
+          fi
+          echo "mode=$MODE" >> "$GITHUB_OUTPUT"; echo "model_api=$MODEL_API" >> "$GITHUB_OUTPUT"
+          echo "trials=$TRIALS" >> "$GITHUB_OUTPUT"; echo "parallel=$PARALLEL" >> "$GITHUB_OUTPUT"
+          echo "Request: mode=$MODE model=$MODEL_API tasks=${TASKS:-all} trials=$TRIALS parallel=$PARALLEL"
           if [ "$MODE" = "check" ]; then
             echo 'matrix=["__check__"]' >> "$GITHUB_OUTPUT"; exit 0
           fi
@@ -72,10 +94,15 @@ jobs:
   run:
     needs: plan
     runs-on: ubuntu-latest
-    timeout-minutes: 350
+    timeout-minutes: 355
+    env:
+      MODE: ${{ needs.plan.outputs.mode }}
+      MODEL_API: ${{ needs.plan.outputs.model_api }}
+      TRIALS: ${{ needs.plan.outputs.trials }}
+      PARALLEL: ${{ needs.plan.outputs.parallel }}
     strategy:
       fail-fast: false
-      max-parallel: 6
+      max-parallel: ${{ fromJSON(needs.plan.outputs.parallel) }}
       matrix:
         task: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
@@ -104,21 +131,42 @@ jobs:
           grep '^model_api' ple-harness/submission.yaml
           git -C ple-harness -c user.name=ci -c user.email=ci@local commit -qam "ci: model for this run" || true
 
+      - name: Start the free-tier model proxy (google-cloud names served from the AI Studio key)
+        if: startsWith(env.MODEL_API, 'google-cloud/')
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python3 -m pip install -q aiohttp
+          echo "MODEL_PROXY_KEY=$(openssl rand -hex 24)" >> "$GITHUB_ENV"
+          echo "PACE_SHARE=$PARALLEL" >> "$GITHUB_ENV"
+
       - name: Write local.env from secrets
         run: |
           : "${GEMINI_API_KEY:?Add the GEMINI_API_KEY repository secret}"
           if [ "$MODE" = "eval" ]; then : "${HF_TOKEN:?Add the HF_TOKEN repository secret (needed for the dev-set evaluation)}"; fi
-          cat > ple/local.env <<EOF
+          if [[ "$MODEL_API" == google-cloud/* ]]; then
+            GEMINI_API_KEY="$GEMINI_API_KEY" MODEL_PROXY_KEY="$MODEL_PROXY_KEY" PACE_SHARE="$PACE_SHARE" \
+              nohup python3 ple-harness/dev/free_proxy.py > proxy.log 2>&1 &
+            sleep 2; tail -2 proxy.log
+            cat > ple/local.env <<EOF
+          HF_TOKEN=${HF_TOKEN}
+          MODEL_PROXY_URL=http://localhost:4000
+          MODEL_PROXY_KEY=${MODEL_PROXY_KEY}
+          JUDGE_MODEL=${JUDGE_MODEL}
+          EOF
+          else
+            cat > ple/local.env <<EOF
           GEMINI_API_KEY=${GEMINI_API_KEY}
           HF_TOKEN=${HF_TOKEN}
           JUDGE_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
           JUDGE_API_KEY=${GEMINI_API_KEY}
           JUDGE_MODEL=${JUDGE_MODEL}
           EOF
+          fi
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          JUDGE_MODEL: ${{ vars.JUDGE_MODEL || 'gemini-3.8-flash' }}
+          JUDGE_MODEL: ${{ vars.JUDGE_MODEL || 'gemini-3.5-flash-lite' }}
 
       - name: List Gemini models available to this key (names only)
         if: startsWith(env.MODEL_API, 'gemini/')
@@ -178,6 +226,13 @@ jobs:
           for f in runs/${{ matrix.task }}/attempt*/jobs/dev/*/result.json; do
             echo "::group::$f"; python3 -c "import json,sys; r=json.load(open(sys.argv[1])); print(json.dumps({k:r.get(k) for k in ('exception_info','agent_result','verifier_result')}, indent=1, default=str)[:4000])" "$f"; echo "::endgroup::"
           done
+
+      - name: Proxy log (pacing, retries)
+        if: always() && startsWith(env.MODEL_API, 'google-cloud/')
+        run: |
+          [ -f proxy.log ] || exit 0
+          grep -c " -> 200" proxy.log | xargs echo "successful model calls:"
+          grep -v " -> 200" proxy.log | tail -n 60
 
       - name: Upload run output
         if: always() && env.MODE == 'eval'
