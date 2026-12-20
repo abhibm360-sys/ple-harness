@@ -37,7 +37,7 @@ on:
         required: false
         default: "2"
 
-# A push to a branch named eval/<anything> runs the request in .github/eval-request.env (MODE, MODEL_API,
+# A push to a branch named eval/<anything> runs the request in .github/eval-request.txt (MODE, MODEL_API,
 # TASKS, TRIALS, PARALLEL), so runs can be started without the Actions UI. Runs queue: they share one quota.
 concurrency:
   group: dev-eval-${{ github.ref == 'refs/heads/main' && 'check' || 'eval' }}
@@ -69,8 +69,8 @@ jobs:
         run: |
           set -euo pipefail
           TASKS='${{ inputs.tasks }}'
-          if [ -f .github/eval-request.env ] && [[ "$GITHUB_REF" == refs/heads/eval/* ]]; then
-            set -a; . .github/eval-request.env; set +a
+          if [ -f .github/eval-request.txt ] && [[ "$GITHUB_REF" == refs/heads/eval/* ]]; then
+            set -a; . .github/eval-request.txt; set +a
           fi
           echo "mode=$MODE" >> "$GITHUB_OUTPUT"; echo "model_api=$MODEL_API" >> "$GITHUB_OUTPUT"
           echo "trials=$TRIALS" >> "$GITHUB_OUTPUT"; echo "parallel=$PARALLEL" >> "$GITHUB_OUTPUT"
