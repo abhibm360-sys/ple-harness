@@ -30,8 +30,12 @@ small-context models, `TOOL_RESULT_CHARS` (`30000`), `DIRECT_MCP_CHARS`
 minute: `PROMPT_CEILING` (estimated tokens a request may hold; over it the
 conversation is compacted before the call), `NOTES_INPUT_CHARS` (characters of
 earlier turns the notes call reads), `WRITE_NUDGE_AT` (share of the time after
-which an agent that has written nothing is told to write its deliverables) and
-`MAX_TASK_MIN` (a shorter time limit than the task's own, for test runs).
+which an agent that has written nothing is told to write its deliverables),
+`SKELETON_BY_CALLS` (tool calls after which an agent with no deliverable is
+reminded on every result to write a first version; four calls later, on a task
+without its own tools, bash and read_file are refused up to
+`SKELETON_REFUSALS` times, default 3) and `MAX_TASK_MIN` (a shorter time limit
+than the task's own, for test runs).
 """
 
 from __future__ import annotations
@@ -89,15 +93,57 @@ NOTES_INPUT_CHARS = int(os.environ.get("NOTES_INPUT_CHARS", "0"))
 WRITE_NUDGE_AT = float(os.environ.get("WRITE_NUDGE_AT", "0"))
 
 
-def wrote_deliverable(args) -> bool:
-  """True if a write_file/edit_file call targets the task's output folder.
+# An agent given hours reads for all of them and writes nothing (three dev
+# tasks, three empty results). After SKELETON_BY_CALLS tool calls (0: never)
+# without a deliverable, every result reminds it to write a first version;
+# SKELETON_GRACE calls later, on a task without its own tools, bash and
+# read_file are refused until it does, at most SKELETON_REFUSALS times.
+SKELETON_BY_CALLS = int(os.environ.get("SKELETON_BY_CALLS", "0"))
+SKELETON_REFUSALS = int(os.environ.get("SKELETON_REFUSALS", "3"))
+SKELETON_GRACE = 4
+SCRIPT_SUFFIXES = (
+    ".py", ".sh", ".js", ".ts", ".r", ".m", ".ipynb", ".pl", ".rb", ".log",
+)
+SKELETON_REMINDER = (
+    "\n[No deliverable exists yet. Stop reading: with write_file, write a first"
+    " version of each deliverable now, at the path and under the name the task"
+    " gives, with every required section or field and your best current"
+    " answers (mark gaps TODO). For a binary format (docx, xlsx, pdf), write"
+    " the content as a text draft beside it now and build the real file from"
+    " it next. Then improve it section by section, saving each time.]"
+)
+SKELETON_REFUSAL = (
+    "refused: {name} was not run. You have made {calls} tool calls and written"
+    " no deliverable. Your next call must be write_file: a first version of a"
+    " deliverable at the path the task names (for a binary format, a text"
+    " draft beside it), with every required section and your best current"
+    " answers. After that you may read and compute again."
+)
 
-  Graders read deliverables from files/, so a helper script written elsewhere
-  (e.g. extract_text.py in the work folder) must not count as "has written".
+
+def wrote_deliverable(args, instruction: str = "") -> bool:
+  """True if a write_file/edit_file call looks like a write of a deliverable.
+
+  The task's instruction names where deliverables go, and the harness is told
+  nothing else, so a write counts when the instruction names the file or its
+  folder. A script or log it does not name (extract_text.py in the work
+  folder) never counts; otherwise a path under a files/ folder does, as
+  the dev tasks keep deliverables there.
   """
   if not isinstance(args, dict):
     return False
-  parts = str(args.get("path", "")).replace("\\", "/").split("/")
+  path = str(args.get("path", "")).replace("\\", "/").strip()
+  parts = [p for p in path.split("/") if p not in ("", ".")]
+  if not parts:
+    return False
+  name = parts[-1]
+  if len(name) > 2 and name in instruction:
+    return True
+  if name.lower().endswith(SCRIPT_SUFFIXES):
+    return False
+  folder = "/".join(parts[:-1])
+  if len(parts) > 2 and folder in instruction:
+    return True
   return "files" in parts
 # A time limit shorter than the task's own (0: none), for runs on machines that
 # stop before the task's limit.
@@ -174,11 +220,14 @@ SYSTEM = """You are an expert engineer working on a task in a Linux container. Y
 starts in {workdir}), read_file, write_file and edit_file. The container has no internet access.{mcp}
 
 How to work:
-- Read the whole task, then look at the files you were given before choosing an approach.
+- Read the whole task, then take a short look at the files you were given (list them, read the start of the \
+main ones) and choose an approach. Do not read everything first.
+- Within your first few tool calls, write a first version of each deliverable with write_file: every section or \
+field the task requires, your best current answers, gaps marked TODO. An unfinished file is graded; a missing one \
+scores nothing. Then fill it in section by section, saving after each.
 - Work in small, verified steps. Compute numbers with code rather than by hand, and check units.
 - When the task says how the result is checked (a time limit, a format, a test), check it that way yourself.
-- Write each deliverable exactly where, under the name and in the format the task asks for. Write it early, then \
-improve it.
+- Write each deliverable exactly where, under the name and in the format the task asks for.
 - Produce office and binary formats (docx, xlsx, pdf, ...) with code, such as python3 and the libraries in the \
 container, so they are real files of that format.
 - Before you finish, open every deliverable again and check that it is complete and readable.
@@ -879,6 +928,8 @@ class Agent:
     # for the write reminder: the time at the start, and whether a file was
     # written with write_file or edit_file
     self.total, self.wrote, self.reminded = left, False, False
+    # for the skeleton rule: tool calls made, and calls refused
+    self.calls_made, self.refused = 0, 0
     # time kept for the final summary: FINISH_MARGIN_SEC, or a quarter of a
     # short task's time
     self.finish_margin = (
@@ -950,13 +1001,22 @@ class Agent:
         continue
       nudges, head = 0, ""
       for call, args in zip(reply.calls.values(), arguments):
-        if call["name"] in ("write_file", "edit_file") and wrote_deliverable(args):
+        writes = call["name"] in ("write_file", "edit_file")
+        if writes and wrote_deliverable(args, self.session.instruction):
           self.wrote = True
-        result = (
-            await self.run_tool(call["name"], args)
-            if isinstance(args, dict)
-            else args
-        )
+        self.calls_made += 1
+        if self.gated(call["name"]):
+          self.refused += 1
+          await self.session.log(f"skeleton rule: refused {call['name']}")
+          result = SKELETON_REFUSAL.format(
+              name=call["name"], calls=self.calls_made - 1
+          )
+        else:
+          result = (
+              await self.run_tool(call["name"], args)
+              if isinstance(args, dict)
+              else args
+          )
         if reply.finish == "length" and isinstance(args, str):
           result += (
               f" Your reply hit the {self.max_output}-token output limit; write"
@@ -965,6 +1025,13 @@ class Agent:
         self.messages.append(
             {"role": "tool", "tool_call_id": call["id"], "content": result}
         )
+      if (
+          SKELETON_BY_CALLS
+          and not self.wrote
+          and self.calls_made >= SKELETON_BY_CALLS
+          and not self.messages[-1]["content"].startswith("refused:")
+      ):
+        self.messages[-1]["content"] += SKELETON_REMINDER
       left = self.session.time_left()
       if left is not None:
         self.messages[-1]["content"] += f"\n[{int(left // 60)} minutes left]"
@@ -984,6 +1051,22 @@ class Agent:
           )
       if self.prompt_tokens > self.compact_at():
         await self.compact()
+
+  def gated(self, name: str) -> bool:
+    """True if the skeleton rule refuses this call.
+
+    Only bash and read_file are refused, only on a task without its own tools
+    (there the deliverable may be made through them), and at most
+    SKELETON_REFUSALS times, so a model that cannot comply is not stopped.
+    """
+    return bool(
+        SKELETON_BY_CALLS
+        and not self.wrote
+        and not self.mcp
+        and name in ("bash", "read_file")
+        and self.calls_made > SKELETON_BY_CALLS + SKELETON_GRACE
+        and self.refused < SKELETON_REFUSALS
+    )
 
   async def finish(self, why: str) -> str:
     """Prompts the model for a final summary without tools when time is up.
