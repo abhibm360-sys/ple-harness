@@ -26,4 +26,7 @@ env:
   SKELETON_BY_CALLS: "6"
   SKELETON_REFUSALS: "3"
   RETRY_WAITS: "10,30,60,120,240"
+  # free capacity fails for long stretches (503 "high demand"): when every retry has failed, wait five
+  # minutes and try again while the task has time, rather than end the task
+  OUTAGE_WAIT: "300"
   LOG_LEVEL: "info"

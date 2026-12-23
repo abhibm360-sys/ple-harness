@@ -145,6 +145,44 @@ def wrote_deliverable(args, instruction: str = "") -> bool:
   if len(parts) > 2 and folder in instruction:
     return True
   return "files" in parts
+# A deliverable written from bash (a redirect, a heredoc, tee) counts too.
+BASH_TARGET = re.compile(r"(?:>>?|\btee\s+(?:-a\s+)?)\s*([^\s;&|<>()]+)")
+
+
+def bash_wrote_deliverable(args, instruction: str = "") -> bool:
+  """True if a bash command redirects output into a deliverable."""
+  if not isinstance(args, dict):
+    return False
+  return any(
+      wrote_deliverable({"path": target.strip("\"'")}, instruction)
+      for target in BASH_TARGET.findall(str(args.get("command", "")))
+      if not target.startswith(("&", "/dev/"))
+  )
+
+
+# When the model stops with an answer but no deliverable was ever written (on
+# a task without its own tools), it is told so and asked to write one, at most
+# this many times. Only with SKELETON_BY_CALLS on.
+STOP_PUSHBACKS = 2
+STOP_PUSHBACK = (
+    "You answered, but no deliverable has been written: nothing was saved at"
+    " the path the task names, so the task would score nothing. With"
+    " write_file, write each deliverable now (for a binary format, build it"
+    " with code after a text draft), then answer with your summary."
+)
+# When the endpoint keeps failing after every retry (free capacity: long runs
+# of 503 "high demand"), wait this many seconds and start the retries again
+# while the task has time, rather than end the task (0: end it, as before).
+OUTAGE_WAIT = float(os.environ.get("OUTAGE_WAIT", "0"))
+
+
+def transient(exc: BaseException) -> bool:
+  """True for a failure that waiting can cure (not a refused request)."""
+  if isinstance(exc, openai.APIStatusError):
+    return exc.status_code in (408, 409, 429) or exc.status_code >= 500
+  return isinstance(exc, (openai.APIError, StreamCut))
+
+
 # A time limit shorter than the task's own (0: none), for runs on machines that
 # stop before the task's limit.
 MAX_TASK_MIN = float(os.environ.get("MAX_TASK_MIN", "0"))
@@ -929,7 +967,7 @@ class Agent:
     # written with write_file or edit_file
     self.total, self.wrote, self.reminded = left, False, False
     # for the skeleton rule: tool calls made, and calls refused
-    self.calls_made, self.refused = 0, 0
+    self.calls_made, self.refused, self.pushed = 0, 0, 0
     # time kept for the final summary: FINISH_MARGIN_SEC, or a quarter of a
     # short task's time
     self.finish_margin = (
@@ -965,6 +1003,21 @@ class Agent:
       # what it streamed is the answer if the summary call fails too
       except CutOff:
         return await self.finish("Time is almost up.")
+      except openai.OpenAIError as exc:
+        # every retry failed: with time in hand, wait out the outage
+        left = self.session.time_left()
+        if not (OUTAGE_WAIT and transient(exc)):
+          raise
+        if left is not None and left - OUTAGE_WAIT < self.finish_margin:
+          return await self.finish(
+              "Time is almost up, and the model is not answering."
+          )
+        await self.session.log(
+            f"model unavailable after every retry ({str(exc)[:200]});"
+            f" waiting {OUTAGE_WAIT:.0f}s"
+        )
+        await asyncio.sleep(OUTAGE_WAIT)
+        continue
       arguments = [parse_arguments(call) for call in reply.calls.values()]
       if reply.text or reply.calls:
         # A turn with neither (its output went to hidden reasoning, or a content
@@ -988,6 +1041,16 @@ class Agent:
               ),
           })
           continue
+        if (
+            visible(reply.text)
+            and SKELETON_BY_CALLS
+            and not (self.wrote or self.mcp)
+            and self.pushed < STOP_PUSHBACKS
+        ):
+          self.pushed += 1
+          await self.session.log("stopped with no deliverable: pushed back")
+          self.messages.append({"role": "user", "content": STOP_PUSHBACK})
+          continue
         if visible(reply.text) or nudges >= 2:
           return text or self.session.final_message
         nudges += 1  # only consecutive empty turns end the run
@@ -1002,10 +1065,14 @@ class Agent:
       nudges, head = 0, ""
       for call, args in zip(reply.calls.values(), arguments):
         writes = call["name"] in ("write_file", "edit_file")
-        if writes and wrote_deliverable(args, self.session.instruction):
-          self.wrote = True
+        delivers = (
+            writes and wrote_deliverable(args, self.session.instruction)
+        ) or (
+            call["name"] == "bash"
+            and bash_wrote_deliverable(args, self.session.instruction)
+        )
         self.calls_made += 1
-        if self.gated(call["name"]):
+        if self.gated(call["name"]) and not delivers:
           self.refused += 1
           await self.session.log(f"skeleton rule: refused {call['name']}")
           result = SKELETON_REFUSAL.format(
@@ -1017,6 +1084,14 @@ class Agent:
               if isinstance(args, dict)
               else args
           )
+          # a write that failed (missing content, old_text not found, a
+          # non-zero exit) has delivered nothing
+          if delivers and (
+              not result.startswith("error:")
+              if writes
+              else result.startswith("exit code 0")
+          ):
+            self.wrote = True
         if reply.finish == "length" and isinstance(args, str):
           result += (
               f" Your reply hit the {self.max_output}-token output limit; write"
