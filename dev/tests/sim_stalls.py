@@ -1,7 +1,8 @@
 """Practice tasks for where the agent can stall (23 Dec): scripted model, fake session."""
 import asyncio, json, os, sys
 os.environ.update(MODEL_NAME="gemma-4-26b", SKELETON_BY_CALLS="6", SKELETON_REFUSALS="3",
-                  WRITE_NUDGE_AT="0.35", COMPACT_AT_TOKENS="1000000", OUTAGE_WAIT="300", RETRY_WAITS="1,1")
+                  WRITE_NUDGE_AT="0.35", COMPACT_AT_TOKENS="1000000", OUTAGE_WAIT="300", RETRY_WAITS="1,1", PIN_TASK_FILE_CHARS="12000",
+                  TOOL_RESULT_CHARS="5000", PROMPT_CEILING="10000")
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 import serve, openai, httpx
 
@@ -127,5 +128,45 @@ async def main():
     sess.time_left = lambda: next(seq, 60.0)   # the clock runs out after the first turn
     s, a, tools, users, out = await run([reply([bash]), reply(text="final summary")], sess)
     check("6 time runs out mid-task: summary asked, no further tools", out == "final summary" and s.execs == 1 and any("Stop working now" in u for u in users))
+
+    # 7 the task's instruction file stays in view (it was clipped at 5,000 characters, then compacted away)
+    serve.PROMPT_CEILING = 0
+    task_md = "Intro. " + "x" * 3800 + " Pack every output file into output/submission.zip. " + "y" * 4100 + " End."
+    sess = Sess(); sess.instruction = "You are working in /fs/t1. Read task.md there and do the task."
+    sess.files["/fs/t1/task.md"] = task_md; sess.files["/fs/t1/notes.md"] = "n" * 9000
+    rd = lambda p: ("read_file", {"path": p})
+    s, a, tools, users, out = await run([reply([rd("/fs/t1/task.md")]), reply([rd("/fs/t1/notes.md")]), reply([rd("/fs/t1/task.md")]),
+                                         reply([("write_file", {"path": "/fs/t1/output/submission.zip", "content": "x"})]), reply(text="done")], sess)
+    check("7 task.md read once is pinned whole to the task statement", "output/submission.zip" in a.messages[1]["content"] and "stays in view" in tools[0] and len(tools[0]) < 300)
+    check("7 a file the task does not name is not pinned; a second read is not pinned twice", "characters cut" in tools[1] and a.messages[1]["content"].count("Pack every output") == 1)
+    check("7 a deliverable named only in task.md is recognised", a.wrote)
+    serve.PIN_TASK_FILE_CHARS = 0
+    s, a, tools, users, out = await run([reply([rd("/fs/t1/task.md")]), reply(text="done"), reply(text="done"), reply(text="done")], sess)
+    check("7 off: unchanged (clipped tool result)", "characters cut" in tools[0] and "submission.zip" not in a.messages[1]["content"])
+    serve.PIN_TASK_FILE_CHARS = 12000
+
+    # 8 the 23 Dec crash: a prompt that stays over the ceiling after compaction (big reasoning on kept turns)
+    serve.PROMPT_CEILING = 10000
+    def big():
+        a = serve.Agent(Sess()); a.finish_margin = 180
+        a.messages = [{"role": "system", "content": "s" * 2000}, {"role": "user", "content": "task"},
+                      {"role": "user", "content": "Your notes on the work so far: " + "n" * 3000}]
+        for i in range(3):
+            a.messages.append({"role": "assistant", "content": "<thought>" + "t" * 3000 + "</thought>ok", "reasoning_content": "r" * 14000,
+                               "extra_content": {"google": {"thought_signature": "sig%d" % i}},
+                               "tool_calls": [{"id": f"c{i}", "type": "function", "extra_content": {"google": {"thought_signature": "s%d" % i}},
+                                               "function": {"name": "write_file", "arguments": json.dumps({"path": "p.md", "content": "w" * 4000})}}]})
+            a.messages.append({"role": "tool", "tool_call_id": f"c{i}", "content": "p.md now holds 4000 bytes"})
+        return a
+    a = big(); a.shrink_turns = lambda: False
+    await a.fit()
+    check("8 reproduces: without the new step the prompt stays over the ceiling", a.estimate_prompt_tokens() > 10000)
+    a = big(); await a.fit()
+    last = [m for m in a.messages if m["role"] == "assistant"][-1]
+    check("8 fit() now gets under the ceiling", a.estimate_prompt_tokens() <= 10000)
+    check("8 latest turn keeps its reasoning; signatures and tool-call ids untouched; arguments still valid JSON",
+          last.get("reasoning_content") and all(m["extra_content"] and m["tool_calls"][0]["extra_content"] and json.loads(m["tool_calls"][0]["function"]["arguments"])["path"] == "p.md"
+                                               for m in a.messages if m["role"] == "assistant"))
+    serve.PROMPT_CEILING = 0
     print("ALL PASS" if ok else "SOME FAILED"); sys.exit(0 if ok else 1)
 asyncio.run(main())

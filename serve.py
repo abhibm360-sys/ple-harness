@@ -160,6 +160,15 @@ def bash_wrote_deliverable(args, instruction: str = "") -> bool:
   )
 
 
+# A task often says only "read task.md", and that file says what to deliver and
+# where. Read with read_file, such a text file (named in the task, at most this
+# many characters in all; 0: off) is added to the task statement, which is
+# never cut or replaced by notes: clipped as a tool result and then compacted
+# away, the agent lost the instruction to pack its files (three dev tasks).
+PIN_TASK_FILE_CHARS = int(os.environ.get("PIN_TASK_FILE_CHARS", "0"))
+PIN_SUFFIXES = (".md", ".txt")
+
+
 # When the model stops with an answer but no deliverable was ever written (on
 # a task without its own tools), it is told so and asked to write one, at most
 # this many times. Only with SKELETON_BY_CALLS on.
@@ -258,7 +267,7 @@ SYSTEM = """You are an expert engineer working on a task in a Linux container. Y
 starts in {workdir}), read_file, write_file and edit_file. The container has no internet access.{mcp}
 
 How to work:
-- Read the whole task, then take a short look at the files you were given (list them, read the start of the \
+- If the task points to an instruction file (such as task.md), read it first with read_file. Then take a short look at the files you were given (list them, read the start of the \
 main ones) and choose an approach. Do not read everything first.
 - Within your first few tool calls, write a first version of each deliverable with write_file: every section or \
 field the task requires, your best current answers, gaps marked TODO. An unfinished file is graded; a missing one \
@@ -968,6 +977,7 @@ class Agent:
     self.total, self.wrote, self.reminded = left, False, False
     # for the skeleton rule: tool calls made, and calls refused
     self.calls_made, self.refused, self.pushed = 0, 0, 0
+    self.pinned: dict[str, int] = {}  # task files added to the task statement
     # time kept for the final summary: FINISH_MARGIN_SEC, or a quarter of a
     # short task's time
     self.finish_margin = (
@@ -1066,10 +1076,10 @@ class Agent:
       for call, args in zip(reply.calls.values(), arguments):
         writes = call["name"] in ("write_file", "edit_file")
         delivers = (
-            writes and wrote_deliverable(args, self.session.instruction)
+            writes and wrote_deliverable(args, self.task_text())
         ) or (
             call["name"] == "bash"
-            and bash_wrote_deliverable(args, self.session.instruction)
+            and bash_wrote_deliverable(args, self.task_text())
         )
         self.calls_made += 1
         if self.gated(call["name"]) and not delivers:
@@ -1126,6 +1136,97 @@ class Agent:
           )
       if self.prompt_tokens > self.compact_at():
         await self.compact()
+
+  def task_text(self) -> str:
+    """The task statement, with any task file pinned to it."""
+    if len(self.messages) > 1 and isinstance(
+        self.messages[1].get("content"), str
+    ):
+      return self.messages[1]["content"]
+    return self.session.instruction
+
+  def pin(self, path: str, text: str) -> str | None:
+    """Adds a task file to the task statement; returns the tool result.
+
+    Args:
+      path: The path the model read.
+      text: The file's text.
+
+    Returns:
+      The note that replaces the file's text as the tool result, or None if
+      the file is not pinned (not named in the task, not a text format, too
+      long, pinned before).
+    """
+    name = posixpath.basename(path)
+    used = sum(self.pinned.values())
+    if (
+        not PIN_TASK_FILE_CHARS
+        or len(self.messages) < 2
+        or len(name) < 3
+        or not name.lower().endswith(PIN_SUFFIXES)
+        or name not in self.session.instruction
+        or self.path(path) in self.pinned
+        or not text.strip()
+        or used + len(text) > PIN_TASK_FILE_CHARS
+    ):
+      return None
+    self.pinned[self.path(path)] = len(text)
+    self.messages[1]["content"] += (
+        f"\n\n[Contents of {path}, part of the task statement and kept in"
+        f" view for the whole task:]\n{text}"
+    )
+    return (
+        f"{path} ({len(text)} characters) is now part of the task statement"
+        " above and stays in view; you need not read it again."
+    )
+
+  def shrink_turns(self) -> bool:
+    """Last resort for a prompt that is still too long: shrinks old turns.
+
+    Drops the reasoning text of every assistant turn but the latest, strips
+    inline thoughts and clips long text, and clips long string arguments of
+    tool calls that have already run (a write_file's content). Signatures in
+    other fields are left alone.
+
+    Returns:
+      True if anything was shortened.
+    """
+    turns = [m for m in self.messages[2:] if m["role"] == "assistant"]
+    changed = False
+    for m in turns:
+      if m is not turns[-1] and m.pop("reasoning_content", None):
+        changed = True
+      content = m.get("content")
+      if isinstance(content, str) and len(content) > 600:
+        short = clip(visible(content), 600) or None
+        if m.get("tool_calls") or short:
+          m["content"], changed = short, True
+      for call in m.get("tool_calls") or []:
+        function = call.get("function") or {}
+        arguments = function.get("arguments") or ""
+        if len(arguments) <= 1200:
+          continue
+        try:
+          args = json.loads(arguments)
+        except ValueError:
+          continue
+        if not isinstance(args, dict):
+          continue
+        function["arguments"] = json.dumps(
+            {
+                k: (
+                    v[:300] + f" [... {len(v) - 300} characters cut ...]"
+                    if isinstance(v, str) and len(v) > 500
+                    else v
+                )
+                for k, v in args.items()
+            },
+            ensure_ascii=False,
+        )
+        changed = True
+    if changed:
+      self.prompt_tokens = self.estimate_prompt_tokens()
+    return changed
 
   def gated(self, name: str) -> bool:
     """True if the skeleton rule refuses this call.
@@ -1370,6 +1471,7 @@ class Agent:
           await self.compact(force=True)
           or (not measured and self.output_limit() < sent)
           or self.cut_unread()
+          or self.shrink_turns()
       )
     return (
         self.use_responses(error)
@@ -1823,7 +1925,8 @@ class Agent:
           f"{path} is a binary file ({len(data)} bytes); inspect it with bash"
           " (python3, unzip -l, ...)"
       )
-    return data.decode("utf-8", "replace") or "(empty file)"
+    text = data.decode("utf-8", "replace")
+    return self.pin(path, text) or text or "(empty file)"
 
   async def write_file(
       self, path: str, content: str, append: bool = False
@@ -2049,14 +2152,22 @@ class Agent:
     Over a per-minute input token limit a request is refused however often it
     is retried, so it is not sent at that size.
     """
-    for _ in range(4):
+    for _ in range(6):
       size = self.estimate_prompt_tokens()
       if size <= PROMPT_CEILING:
         return
       await self.session.log(
           f"context: about {size} tokens, over the {PROMPT_CEILING} ceiling"
       )
-      if not (await self.compact(force=True) or self.cut_unread()):
+      if not (
+          await self.compact(force=True)
+          or self.cut_unread()
+          or self.shrink_turns()
+      ):
+        sizes: dict[str, int] = {}
+        for m in self.messages:
+          sizes[m["role"]] = sizes.get(m["role"], 0) + len(json.dumps(m)) // 4
+        await self.session.log(f"context: nothing left to cut ({sizes})")
         return
 
   def cut_unread(self) -> bool:

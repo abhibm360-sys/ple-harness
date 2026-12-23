@@ -25,6 +25,9 @@ env:
   # says to write a first version; from the 11th call, bash and read_file are refused (3 times at most)
   SKELETON_BY_CALLS: "6"
   SKELETON_REFUSALS: "3"
+  # the task's own instruction file (task.md), once read, stays in the task statement: it says what to
+  # deliver and where, and was being clipped and then compacted away
+  PIN_TASK_FILE_CHARS: "12000"
   RETRY_WAITS: "10,30,60,120,240"
   # free capacity fails for long stretches (503 "high demand"): when every retry has failed, wait five
   # minutes and try again while the task has time, rather than end the task
