@@ -254,6 +254,21 @@ jobs:
             done
             [ -f "$d/egress.log" ] && { echo "::group::tail of $d/egress.log"; tail -n 40 "$d/egress.log"; echo "::endgroup::"; }
           done
+          # why a task scored what it did, with every number masked: enough to see a missing file or a wrong
+          # format, and nothing that could be copied into the harness
+          for d in runs/${{ matrix.task }}/attempt*/jobs/dev/*/verifier; do
+            echo "::group::$d (grading output, numbers masked)"; ls -la "$d"
+            for f in "$d"/test-stdout.txt "$d"/grade.log "$d"/grade.json "$d"/GRADER_FAILED.txt; do
+              [ -f "$f" ] || continue
+              echo "--- $(basename "$f")"; head -c 9000 "$f" | sed -E 's/[0-9]+([.,][0-9]+)*/#/g' | cut -c1-240 | head -n 90 || true
+            done
+            echo "::endgroup::"
+          done
+          for d in runs/${{ matrix.task }}/attempt*/jobs/dev/*/artifacts runs/${{ matrix.task }}/attempt*/jobs/dev/*/deliverables; do
+            echo "::group::$d (names and sizes)"; (cd "$d" && find . -type f -printf '%s %p\n' | head -n 60)
+            for z in $(find "$d" -name '*.zip' | head -3); do echo "--- $z"; unzip -l "$z" | head -n 40; done
+            echo "::endgroup::"
+          done
           for f in runs/${{ matrix.task }}/attempt*/jobs/dev/*/result.json; do
             echo "::group::$f"; python3 -c "import json,sys; r=json.load(open(sys.argv[1])); print(json.dumps({k:r.get(k) for k in ('exception_info','agent_result','verifier_result')}, indent=1, default=str)[:4000])" "$f"; echo "::endgroup::"
           done

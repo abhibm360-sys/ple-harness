@@ -31,6 +31,9 @@ env:
   # the task's zip of deliverables (output/submission.zip on 12 dev tasks) is built by the harness when the
   # run ends, from the output folder and whatever zip the model made; the model alone built it wrongly or not at all
   PACK_ZIP: "1"
+  # the harness reads the deliverables itself: their state stands under the notes, and an answer given while
+  # files are missing, broken or full of TODO marks is sent back with the list (at most this many times)
+  LEDGER_PUSHES: "8"
   RETRY_WAITS: "10,30,60,120,240"
   # free capacity fails for long stretches (503 "high demand"): when every retry has failed, wait five
   # minutes and try again while the task has time, rather than end the task

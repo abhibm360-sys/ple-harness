@@ -220,6 +220,91 @@ os.replace(tmp, z)
 out(action="rebuilt" if old or damaged else "built", zip=z, files=sorted(new), had=sorted(old))
 """
 
+# A small model writes the skeletons it was asked for, answers "done" and leaves
+# them full of gaps (24 Dec: five files of TODO rows, zipped and handed in with
+# most of the time left). With LEDGER_PUSHES above 0 the harness reads the
+# deliverables itself (ledger()): their state is shown after each notes step,
+# and an answer given while files the task names are missing, broken or still
+# hold gap marks is sent back with that list, at most this many times and never
+# more than LEDGER_STALE times for the same state.
+LEDGER_PUSHES = int(os.environ.get("LEDGER_PUSHES", "0"))
+LEDGER_STALE = 3
+# file names in the task statement; those that exist outside the output folder
+# are inputs
+NAMED_FILE = re.compile(
+    r"(?<![\w./*<-])((?:[\w.+-]+/)*[\w+-][\w.+-]*\.(?:csv|tsv|json|md|txt|xlsx"
+    r"|docx|pptx|pdf|dxf|ifc|xml|html|ya?ml|svg|png|geojson|inp|py))\b",
+    re.I,
+)
+# Runs in the task container. Prints one JSON line: the deliverables found (name,
+# size, gap marks, what is wrong with the format) and the named files not found.
+LEDGER_SCRIPT = r"""
+import base64, csv, io, json, os, re, sys, zipfile
+cfg = json.loads(base64.b64decode("@CONFIG@").decode())
+GAP = re.compile(r"\b(?:TODO|TBD|FIXME|PLACEHOLDER)\b|\[(?:ID|INSERT[^\]]{0,40}|TO BE [^\]]{0,40})\]")
+def text_of(p):
+    low = p.lower()
+    if low.endswith((".docx", ".xlsx", ".pptx")):
+        with zipfile.ZipFile(p) as z:
+            return " ".join(re.sub(r"<[^>]+>", " ", z.read(n).decode("utf-8", "replace")) for n in z.namelist()
+                            if n.endswith(".xml") and re.search(r"document|sharedStrings|sheet\d|slide\d", n))
+    if low.endswith((".pdf", ".png", ".jpg", ".zip")):
+        return ""
+    with open(p, encoding="utf-8", errors="replace") as f:
+        return f.read(2000000)
+def look(p, name):
+    size, note, gaps = os.path.getsize(p), "", 0
+    try:
+        t = text_of(p); gaps = len(GAP.findall(t)); low = p.lower()
+        if not size:
+            note = "empty"
+        elif low.endswith((".csv", ".tsv")):
+            rows = [r for r in csv.reader(io.StringIO(t), delimiter="\t" if low.endswith(".tsv") else ",") if r]
+            odd = sum(len(r) != len(rows[0]) for r in rows[1:]) if rows else 0
+            if len(rows) < 2:
+                note = "a header and no rows" if rows else "empty"
+            elif odd:
+                note = "%d row(s) with a different number of columns than the header" % odd
+        elif low.endswith((".json", ".geojson")):
+            try:
+                json.loads(t)
+            except ValueError as e:
+                note = "not valid JSON (%s)" % str(e)[:80]
+    except Exception as e:
+        note = "cannot be opened (%s)" % type(e).__name__
+    return dict(name=name, size=size, gaps=gaps, note=note)
+dirs = []
+for d in cfg["dirs"]:
+    if os.path.isdir(d) and d not in dirs:
+        dirs.append(d)
+found, seen = [], set()
+named = {os.path.basename(n): n for n in cfg["names"]}
+for d in dirs:
+    for base, sub, files in os.walk(d):
+        sub[:] = sorted(x for x in sub if not x.startswith(".") and x != "__pycache__")
+        for f in sorted(files):
+            p = os.path.join(base, f)
+            if f.startswith(".") or f.lower().endswith((".zip", ".pyc", ".log", ".tmp")) or p in seen:
+                continue
+            if f.lower().endswith((".py", ".sh")) and f not in named:
+                continue
+            if len(found) < 60:
+                seen.add(p); found.append(look(p, f))
+have = {x["name"] for x in found}
+left = {b for b in named if b not in have}
+steps = 0
+for root in cfg["roots"]:
+    if not left or not os.path.isdir(root):
+        continue
+    for base, sub, files in os.walk(root):
+        steps += 1
+        sub[:] = [x for x in sub if not x.startswith(".")]
+        left -= set(files)
+        if steps > 4000:
+            break
+print(json.dumps(dict(dirs=dirs, files=found, missing=sorted(left)[:20])))
+"""
+
 # The note left where the hard guard removed whole turns (see squeeze()).
 REMOVED_NOTE = "[Earlier steps were removed to save context."
 
@@ -552,9 +637,9 @@ def visible(text: str) -> str:
     The trimmed response text with inline reasoning blocks removed (Gemma
     writes `<thought>`; an unclosed block runs to the end).
   """
-  return re.sub(
-      r"<(think|thought)>.*?(</\1>|$)", "", text or "", flags=re.S
-  ).strip()
+  text = re.sub(r"<(think|thought)>.*?(</\1>|$)", "", text or "", flags=re.S)
+  # closing tags with nothing opened (Gemma once answered with 40 of them)
+  return re.sub(r"</(?:think|thought)>", "", text).strip()
 
 
 def extra_fields(part: Any, known: set[str]) -> dict[str, Any]:
@@ -1040,6 +1125,8 @@ class Agent:
     self.pinned: dict[str, int] = {}
     # container paths of the deliverables written with write_file/edit_file
     self.written: list[str] = []
+    # answers sent back over unfinished deliverables, and the last state seen
+    self.ledger_pushed, self.ledger_last, self.ledger_same = 0, "", 0
 
   async def run(self) -> str:
     """Runs the agent tool-calling loop until the task is complete.
@@ -1143,6 +1230,11 @@ class Agent:
           self.messages.append({"role": "user", "content": STOP_PUSHBACK})
           continue
         if visible(reply.text) or nudges >= 2:
+          push = await self.unfinished()
+          if push:
+            nudges = 0
+            self.messages.append({"role": "user", "content": push})
+            continue
           return text or self.session.final_message
         nudges += 1  # only consecutive empty turns end the run
         self.messages.append({
@@ -1492,6 +1584,157 @@ class Agent:
         f" ({'; '.join(steps) or 'nothing could be cut'})"
     )
 
+  def zip_places(self, text: str) -> list[str]:
+    """Container paths where the zip the task statement names may belong."""
+    found = []
+    for match in ZIP_PATH.findall(text):
+      if match not in found:
+        found.append(match)
+    if not found:
+      return []
+    target = next(
+        (f for f in found if posixpath.basename(f) == "submission.zip"),
+        found[0],
+    )
+    if target.startswith("~"):
+      return []
+    if target.startswith("/"):
+      return [posixpath.normpath(target)]
+    # a relative path is relative to the task's folder: where its task file
+    # was read, or a folder the task statement names
+    bases = [posixpath.dirname(p) for p in self.pinned]
+    for path in ABS_PATH.findall(text):
+      path = path.rstrip(".")  # the full stop of a sentence
+      bases.append(path)
+      bases.append(posixpath.dirname(path))
+    bases.append(self.session.workdir)
+    zips = []
+    for base in bases:
+      where = posixpath.normpath(posixpath.join(base, target))
+      if base and where not in zips:
+        zips.append(where)
+    return zips
+
+  async def ledger(self) -> dict[str, Any] | None:
+    """Looks at the deliverables in the task container.
+
+    Returns:
+      `files` (name, size, gaps, note) and `missing` (names the task statement
+      gives that exist nowhere), or None when there is nothing to look at or
+      the look failed. Never raises.
+    """
+    try:
+      text = self.task_text()
+      names = []
+      for match in NAMED_FILE.findall(text):
+        if match not in names and match not in self.pinned:
+          names.append(match)
+      zips = self.zip_places(text)
+      dirs = [posixpath.dirname(z) for z in zips]
+      dirs += [
+          posixpath.dirname(p)
+          for p in self.written
+          if not p.lower().endswith(SCRIPT_SUFFIXES)
+      ]
+      if not dirs or not (names or self.written):
+        return None
+      roots = [posixpath.dirname(d) for d in dirs]
+      roots += [posixpath.dirname(p) for p in self.pinned]
+      roots = [r for r in dict.fromkeys(roots) if r.count("/") > 1]
+      config = base64.b64encode(
+          json.dumps({"names": names[:80], "dirs": dirs, "roots": roots}).encode()
+      ).decode()
+      result = await self.session.exec(
+          "python3 - <<'PLE_LEDGER_EOF'"
+          + LEDGER_SCRIPT.replace("@CONFIG@", config)
+          + "PLE_LEDGER_EOF",
+          60,
+      )
+      lines = str(result.get("output", "")).strip().splitlines()
+      state = json.loads(lines[-1]) if lines else None
+      if not isinstance(state, dict) or "files" not in state:
+        return None
+      # with its own tools, or no output folder yet, a name alone proves nothing
+      if self.mcp or not state.get("dirs"):
+        state["missing"] = []
+      return state
+    except Exception as exc:  # pylint: disable=broad-except
+      try:
+        await self.session.log(
+            f"ledger: failed ({type(exc).__name__}: {exc})"[:300]
+        )
+      except Exception:  # pylint: disable=broad-except
+        pass
+      return None
+
+  @staticmethod
+  def ledger_lines(state: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """The unfinished and the finished deliverables, one phrase each."""
+    bad, good = [], []
+    for name in state.get("missing") or []:
+      bad.append(f"{name}: missing")
+    for f in state.get("files") or []:
+      what = [f["note"]] if f.get("note") else []
+      if f.get("gaps"):
+        what.insert(0, f"{f['gaps']} gap mark(s) such as TODO")
+      if what:
+        bad.append(f"{f['name']}: {'; '.join(what)}")
+      else:
+        good.append(f["name"])
+    return bad, good
+
+  async def ledger_note(self) -> str:
+    """The state of the deliverables, to stand under the notes."""
+    if not LEDGER_PUSHES:
+      return ""
+    state = await self.ledger()
+    if not state:
+      return ""
+    bad, good = self.ledger_lines(state)
+    if not (bad or good):
+      return ""
+    return (
+        "\n\n[The deliverables now, read by the harness."
+        + (f" To finish: {' | '.join(bad[:14])}." if bad else "")
+        + (f" No gaps found in: {', '.join(good[:14])}." if good else "")
+        + "]"
+    )
+
+  async def unfinished(self) -> str | None:
+    """The message that sends an answer back, or None to accept it."""
+    if not LEDGER_PUSHES or self.ledger_pushed >= LEDGER_PUSHES:
+      return None
+    left = self.session.time_left()
+    if left is not None and left < max(
+        3 * self.finish_margin, (self.total or 0) * 0.1
+    ):
+      return None
+    state = await self.ledger()
+    bad, _ = self.ledger_lines(state) if state else ([], [])
+    if not bad:
+      return None
+    seen = json.dumps(state, sort_keys=True)
+    self.ledger_same = self.ledger_same + 1 if seen == self.ledger_last else 1
+    self.ledger_last = seen
+    if self.ledger_same > LEDGER_STALE:
+      return None
+    self.ledger_pushed += 1
+    await self.session.log(
+        f"ledger: sent back ({self.ledger_pushed}): {' | '.join(bad)[:400]}"
+    )
+    first = bad[(self.ledger_pushed - 1) % len(bad)].split(":")[0]
+    return (
+        "Not finished. The harness read your deliverables: "
+        + " | ".join(bad[:14])
+        + ". "
+        + (f"{int(left // 60)} minutes are left. " if left is not None else "")
+        + f"Work on {first} now: open the source files it depends on, compute"
+        " the values with code, and write the whole file again without gap"
+        " marks. Then do the next one. Where the documents do not settle a"
+        " value, give your best engineering value and say in the report that"
+        " it is an assumption."
+    )
+
   async def pack(self) -> str | None:
     """Builds the zip the task statement asks for, in the task container.
 
@@ -1504,33 +1747,10 @@ class Agent:
     """
     try:
       text = self.task_text()
-      found = []
-      for match in ZIP_PATH.findall(text):
-        if match not in found:
-          found.append(match)
-      if not found:
+      zips = self.zip_places(text)
+      if not zips:
         return None
-      target = next(
-          (f for f in found if posixpath.basename(f) == "submission.zip"),
-          found[0],
-      )
-      if target.startswith("~"):
-        return None
-      if target.startswith("/"):
-        zips = [posixpath.normpath(target)]
-      else:
-        # a relative path is relative to the task's folder: where its task
-        # file was read, or a folder the task statement names
-        bases = [posixpath.dirname(p) for p in self.pinned]
-        for path in ABS_PATH.findall(text):
-          bases.append(path)
-          bases.append(posixpath.dirname(path))
-        bases.append(self.session.workdir)
-        zips = []
-        for base in bases:
-          where = posixpath.normpath(posixpath.join(base, target))
-          if base and where not in zips:
-            zips.append(where)
+      target = posixpath.basename(zips[0])
       written = [
           p
           for p in self.written
@@ -2438,6 +2658,7 @@ class Agent:
       text = clip(text, NOTES_INPUT_CHARS // 3)
     if notes.finish == "length":
       text += "\n[the notes were cut off at the output limit]"
+    text += await self.ledger_note()
     self.messages = (
         self.messages[:2]
         + [{
