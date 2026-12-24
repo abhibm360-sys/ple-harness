@@ -28,6 +28,9 @@ env:
   # the task's own instruction file (task.md), once read, stays in the task statement: it says what to
   # deliver and where, and was being clipped and then compacted away
   PIN_TASK_FILE_CHARS: "12000"
+  # the task's zip of deliverables (output/submission.zip on 12 dev tasks) is built by the harness when the
+  # run ends, from the output folder and whatever zip the model made; the model alone built it wrongly or not at all
+  PACK_ZIP: "1"
   RETRY_WAITS: "10,30,60,120,240"
   # free capacity fails for long stretches (503 "high demand"): when every retry has failed, wait five
   # minutes and try again while the task has time, rather than end the task

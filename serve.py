@@ -35,12 +35,17 @@ which an agent that has written nothing is told to write its deliverables),
 reminded on every result to write a first version; four calls later, on a task
 without its own tools, bash and read_file are refused up to
 `SKELETON_REFUSALS` times, default 3) and `MAX_TASK_MIN` (a shorter time limit
-than the task's own, for test runs).
+than the task's own, for test runs). With `PROMPT_CEILING` set, no request is
+sent over it: when compaction cannot get there, whole old turns are removed
+(`squeeze`). When the task statement names a .zip to deliver, the harness
+builds it in the task container as the run ends (`pack`; `PACK_ZIP=0` turns
+that off).
 """
 
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import os
 import posixpath
@@ -145,6 +150,79 @@ def wrote_deliverable(args, instruction: str = "") -> bool:
   if len(parts) > 2 and folder in instruction:
     return True
   return "files" in parts
+# Many tasks grade one file only, a zip of the deliverables (12 of the 29 dev
+# tasks: output/submission.zip), and the model cannot be relied on to build it:
+# on 23 Dec it never did, on 24 Dec it did twice, once from files it went on
+# editing afterwards. So when the task statement names a .zip, the harness
+# builds it in the task container when the run ends, however it ends (pack();
+# PACK_ZIP=0 turns it off).
+PACK_ZIP = os.environ.get("PACK_ZIP", "1") != "0"
+ZIP_PATH = re.compile(r"(?<![\w./~+-])([\w./~+-]*[\w+-]\.zip)\b", re.I)
+ABS_PATH = re.compile(r"(?<![\w.~+-])(/[\w.+-]+(?:/[\w.+-]+)+)")
+# Runs in the task container. Prints one JSON line. The zip holds, in order:
+# what the model's own zip held (same names, each refreshed from the file on
+# disk when it can be found); every file in the zip's folder, by its path
+# inside that folder; deliverables written elsewhere, by file name. Folder
+# entries, dot files, caches and other zips are left out. With nothing to put
+# in, no zip is written.
+PACK_SCRIPT = r"""
+import base64, json, os, sys, zipfile
+cfg = json.loads(base64.b64decode("@CONFIG@").decode())
+def wanted(name):
+    low = name.lower()
+    return not (name.startswith(".") or low.endswith((".zip", ".pyc", ".tmp")) or name == "__pycache__")
+def out(**k):
+    print(json.dumps(k)); sys.exit(0)
+z = next((p for p in cfg["zips"] if os.path.isfile(p)), None) or next(
+    (p for p in cfg["zips"] if os.path.isdir(os.path.dirname(p))), None)
+if not z:
+    out(action="no folder", tried=cfg["zips"])
+d = os.path.dirname(z); root = os.path.dirname(d)
+old, damaged = {}, False
+if os.path.exists(z):
+    try:
+        with zipfile.ZipFile(z) as f:
+            for i in f.infolist():
+                if not i.filename.endswith("/") and wanted(os.path.basename(i.filename)):
+                    old[i.filename] = f.read(i)
+    except Exception:
+        old, damaged = {}, True
+written = {os.path.basename(p): p for p in cfg["written"] if os.path.isfile(p)}
+entries = {}
+for n, data in old.items():
+    b = os.path.basename(n)
+    places = (os.path.join(d, n), os.path.join(root, n), written.get(b), os.path.join(d, b), os.path.join(root, b))
+    entries[n] = next((c for c in places if c and os.path.isfile(c)), data)
+for base, dirs, files in os.walk(d):
+    dirs[:] = sorted(x for x in dirs if wanted(x))
+    for f in sorted(files):
+        p = os.path.join(base, f)
+        if wanted(f) and os.path.abspath(p) != os.path.abspath(z) and os.path.getsize(p) < 95 << 20:
+            entries[os.path.relpath(p, d).replace(os.sep, "/")] = p
+for b, p in sorted(written.items()):
+    if wanted(b) and not any(os.path.basename(n) == b for n in entries):
+        entries[b] = p
+if not entries:
+    out(action="nothing to pack", zip=z, damaged=damaged)
+def data(v):
+    if isinstance(v, bytes):
+        return v
+    with open(v, "rb") as f:
+        return f.read()
+new = {n: data(v) for n, v in entries.items()}
+if new == old and not damaged:
+    out(action="already current", zip=z, files=sorted(new))
+tmp = z + ".tmp"
+with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as f:
+    for n in sorted(new):
+        f.writestr(n, new[n])
+os.replace(tmp, z)
+out(action="rebuilt" if old or damaged else "built", zip=z, files=sorted(new), had=sorted(old))
+"""
+
+# The note left where the hard guard removed whole turns (see squeeze()).
+REMOVED_NOTE = "[Earlier steps were removed to save context."
+
 # A deliverable written from bash (a redirect, a heredoc, tee) counts too.
 BASH_TARGET = re.compile(r"(?:>>?|\btee\s+(?:-a\s+)?)\s*([^\s;&|<>()]+)")
 
@@ -959,6 +1037,9 @@ class Agent:
     # whether calls go to the Responses API rather than Chat Completions
     self.responses = MODEL.lower().startswith(RESPONSES_MODELS)
     self.finish_margin = FINISH_MARGIN_SEC
+    self.pinned: dict[str, int] = {}
+    # container paths of the deliverables written with write_file/edit_file
+    self.written: list[str] = []
 
   async def run(self) -> str:
     """Runs the agent tool-calling loop until the task is complete.
@@ -1102,6 +1183,10 @@ class Agent:
               else result.startswith("exit code 0")
           ):
             self.wrote = True
+            if writes and isinstance(args.get("path"), str):
+              where = self.path(args["path"])
+              if where not in self.written:
+                self.written.append(where)
         if reply.finish == "length" and isinstance(args, str):
           result += (
               f" Your reply hit the {self.max_output}-token output limit; write"
@@ -1228,6 +1313,276 @@ class Agent:
       self.prompt_tokens = self.estimate_prompt_tokens()
     return changed
 
+  # The hard guard (24 Dec): what fit() falls back on when compaction, the
+  # notes and shrink_turns() leave the prompt over PROMPT_CEILING. On 24 Dec two
+  # of three tasks ended there, with about 9,400 of 14,200 estimated tokens in
+  # the agent's own kept turns and "nothing left to cut".
+
+  def strip_hidden(self) -> bool:
+    """Cuts what shrink_turns() leaves alone on the agent's own turns.
+
+    The newest turn's hidden reasoning is clipped, and tool-call arguments
+    that are not JSON (a write cut off at the output limit can be 30,000
+    characters of half a file) are replaced by a short valid object. The call
+    has already been answered with an error, so nothing is lost.
+
+    Returns:
+      True if anything was shortened.
+    """
+    changed = False
+    turns = [m for m in self.messages[2:] if m["role"] == "assistant"]
+    if turns:
+      reasoning = turns[-1].get("reasoning_content")
+      if isinstance(reasoning, str) and len(reasoning) > 2400:
+        turns[-1]["reasoning_content"], changed = clip(reasoning, 600), True
+    for m in turns:
+      for call in m.get("tool_calls") or []:
+        function = call.get("function") or {}
+        arguments = function.get("arguments") or ""
+        if len(arguments) <= 1200:
+          continue
+        try:
+          if isinstance(json.loads(arguments), dict):
+            continue
+        except ValueError:
+          pass
+        function["arguments"] = json.dumps({
+            "note": (
+                f"arguments removed to save context ({len(arguments)}"
+                " characters that were not a JSON object): "
+                + arguments[:200]
+            )
+        })
+        changed = True
+    return changed
+
+  def history_start(self) -> int:
+    """Index of the first message after the task, the notes and the cut note."""
+    start = 2
+    while start < len(self.messages) and (
+        self.messages[start]["role"] == "user"
+        and isinstance(self.messages[start].get("content"), str)
+        and self.messages[start]["content"].startswith(
+            ("Your notes on the work so far", REMOVED_NOTE)
+        )
+    ):
+      start += 1
+    return start
+
+  def drop_round(self, keep_last: bool = True) -> bool:
+    """Removes the oldest turn of the agent with the results of its calls.
+
+    A turn goes whole, so a provider field on it (a thought signature) is
+    never altered, and no tool result is left without its call. One line per
+    call stays behind in a note. Reminders sent before that turn go with it.
+
+    Args:
+      keep_last: Whether the newest turn must stay.
+
+    Returns:
+      True if a turn was removed.
+    """
+    start = self.history_start()
+    turns = [
+        n
+        for n in range(start, len(self.messages))
+        if self.messages[n]["role"] == "assistant"
+    ]
+    if len(turns) < (2 if keep_last else 1):
+      return False
+    end = turns[0] + 1
+    while end < len(self.messages) and self.messages[end]["role"] == "tool":
+      end += 1
+    gone = self.messages[turns[0] : end]
+    results = {
+        m.get("tool_call_id"): m["content"] for m in gone if m["role"] == "tool"
+    }
+    lines = []
+    for call in gone[0].get("tool_calls") or []:
+      function = call.get("function") or {}
+      result = str(results.get(call.get("id"), "")).strip().splitlines()
+      lines.append(
+          f"- {function.get('name', '')}"
+          f"({str(function.get('arguments', ''))[:110]})"
+          f" -> {(result[0] if result else '')[:70]}"
+      )
+    text = gone[0].get("content")
+    if not lines and isinstance(text, str) and visible(text):
+      lines.append("- you said: " + visible(text)[:180])
+    del self.messages[start:end]
+    note = None
+    if start > 2 and self.messages[start - 1]["content"].startswith(
+        REMOVED_NOTE
+    ):
+      note = self.messages[start - 1]
+    if note is None:
+      note = {"role": "user", "content": REMOVED_NOTE + " What they did:"}
+      self.messages.insert(start, note)
+    kept = note["content"].split("\n")[1:] + lines
+    while kept and sum(len(k) + 1 for k in kept) > 1500:
+      kept.pop(0)
+    note["content"] = "\n".join(
+        [REMOVED_NOTE + " What they did (oldest first):"] + kept
+    )
+    return True
+
+  def clip_rest(self) -> bool:
+    """Clips the tool results and notes that remain, read or not."""
+    changed = False
+    for m in self.messages[2:]:
+      content = m.get("content")
+      if not isinstance(content, str):
+        continue
+      limit = (
+          600
+          if m["role"] == "tool"
+          else 2000 if m["role"] == "user" else 600
+      )
+      if len(content) > limit + 200:
+        m["content"], changed = clip(content, limit), True
+    return changed
+
+  def clip_task(self) -> bool:
+    """Clips the task statement itself: only when nothing else is left."""
+    content = self.messages[1].get("content")
+    if not isinstance(content, str):
+      return False
+    over = self.estimate_prompt_tokens() - PROMPT_CEILING
+    keep = len(content) - over * 4 - 400
+    if over <= 0 or keep < 2000:
+      keep = max(2000, keep)
+    if keep >= len(content):
+      return False
+    self.messages[1]["content"] = clip(content, keep)
+    return True
+
+  async def squeeze(self) -> None:
+    """Hard guard: no request leaves over `PROMPT_CEILING` estimated tokens.
+
+    In order, stopping as soon as the prompt fits: strip_hidden(); the oldest
+    turns, one at a time, keeping the newest; clip_rest(); the newest turn
+    too; and last, with a log line of its own, the task statement.
+    """
+    def over() -> bool:
+      return self.estimate_prompt_tokens() > PROMPT_CEILING
+
+    if not PROMPT_CEILING or not over():
+      return
+    before, steps = self.estimate_prompt_tokens(), []
+    if self.strip_hidden():
+      steps.append("hidden reasoning and unreadable arguments cut")
+    dropped = 0
+    while over() and self.drop_round():
+      dropped += 1
+    if over() and self.clip_rest():
+      steps.append("remaining results and notes clipped")
+    while over() and self.drop_round(keep_last=False):
+      dropped += 1
+    if dropped:
+      steps.append(f"{dropped} oldest turn(s) removed")
+    if over() and self.clip_task():
+      steps.append("THE TASK STATEMENT WAS CLIPPED")
+      await self.session.log(
+          "context: the task statement alone is over the ceiling; its middle"
+          " was cut so the request can be sent"
+      )
+    self.prompt_tokens = self.estimate_prompt_tokens()
+    await self.session.log(
+        f"context: hard guard, about {before} -> {self.prompt_tokens} tokens"
+        f" ({'; '.join(steps) or 'nothing could be cut'})"
+    )
+
+  async def pack(self) -> str | None:
+    """Builds the zip the task statement asks for, in the task container.
+
+    Called when the run ends, whether with an answer, at the time limit or on
+    an error. Does nothing when the task names no .zip. Never raises: a
+    packing failure is logged and the run's own outcome stands.
+
+    Returns:
+      A one-line account of what was done, or None.
+    """
+    try:
+      text = self.task_text()
+      found = []
+      for match in ZIP_PATH.findall(text):
+        if match not in found:
+          found.append(match)
+      if not found:
+        return None
+      target = next(
+          (f for f in found if posixpath.basename(f) == "submission.zip"),
+          found[0],
+      )
+      if target.startswith("~"):
+        return None
+      if target.startswith("/"):
+        zips = [posixpath.normpath(target)]
+      else:
+        # a relative path is relative to the task's folder: where its task
+        # file was read, or a folder the task statement names
+        bases = [posixpath.dirname(p) for p in self.pinned]
+        for path in ABS_PATH.findall(text):
+          bases.append(path)
+          bases.append(posixpath.dirname(path))
+        bases.append(self.session.workdir)
+        zips = []
+        for base in bases:
+          where = posixpath.normpath(posixpath.join(base, target))
+          if base and where not in zips:
+            zips.append(where)
+      written = [
+          p
+          for p in self.written
+          if not p.lower().endswith(SCRIPT_SUFFIXES)
+          or posixpath.basename(p) in text
+      ]
+      config = base64.b64encode(
+          json.dumps({"zips": zips[:40], "written": written}).encode()
+      ).decode()
+      result = await self.session.exec(
+          "python3 - <<'PLE_PACK_EOF'"
+          + PACK_SCRIPT.replace("@CONFIG@", config)
+          + "PLE_PACK_EOF",
+          120,
+      )
+      lines = str(result.get("output", "")).strip().splitlines()
+      try:
+        done = json.loads(lines[-1]) if lines else {}
+      except ValueError:
+        done = {}
+      if not isinstance(done, dict) or "action" not in done:
+        note = (
+            f"pack: {target} was not built (exit"
+            f" {result.get('exit_code')}: {' '.join(lines)[-300:]})"
+        )
+      elif done["action"] in ("no folder", "nothing to pack"):
+        note = (
+            f"pack: {target}: {done['action']}"
+            f" ({done.get('zip') or zips[:3]})"
+        )
+      else:
+        files = done.get("files") or []
+        note = (
+            f"pack: {done.get('zip')}: {len(files)} file(s),"
+            f" {done['action']}: {', '.join(files[:15])}"
+            + (
+                f" (the model's zip held {len(done['had'])})"
+                if done.get("had")
+                else ""
+            )
+        )
+      await self.session.log(note)
+      return note
+    except Exception as exc:  # pylint: disable=broad-except
+      try:
+        await self.session.log(
+            f"pack: failed ({type(exc).__name__}: {exc})"[:400]
+        )
+      except Exception:  # pylint: disable=broad-except
+        pass
+      return None
+
   def gated(self, name: str) -> bool:
     """True if the skeleton rule refuses this call.
 
@@ -1260,6 +1615,8 @@ class Agent:
             "summary: what you delivered, where, and the key results."
         ),
     })
+    if PROMPT_CEILING:
+      await self.squeeze()
     left = self.session.time_left()
     # the summary call gets taskbridge.time_share(left, 30) seconds, and at
     # least 5
@@ -1472,6 +1829,8 @@ class Agent:
           or (not measured and self.output_limit() < sent)
           or self.cut_unread()
           or self.shrink_turns()
+          or self.strip_hidden()
+          or self.drop_round()
       )
     return (
         self.use_responses(error)
@@ -2167,8 +2526,17 @@ class Agent:
         sizes: dict[str, int] = {}
         for m in self.messages:
           sizes[m["role"]] = sizes.get(m["role"], 0) + len(json.dumps(m)) // 4
-        await self.session.log(f"context: nothing left to cut ({sizes})")
-        return
+        fields: dict[str, int] = {}
+        for m in self.messages:
+          if m["role"] == "assistant":
+            for k, v in m.items():
+              fields[k] = fields.get(k, 0) + len(json.dumps(v)) // 4
+        await self.session.log(
+            f"context: nothing left to cut ({sizes}; the agent's turns by"
+            f" field: {fields})"
+        )
+        break
+    await self.squeeze()
 
   def cut_unread(self) -> bool:
     """Truncates unread tool results as a last resort when context is full.
@@ -2213,7 +2581,12 @@ async def solve(session: taskbridge.Session) -> str:
       f" {len(session.mcp_servers)} MCP server(s)",
       file=sys.stderr,
   )
-  return await Agent(session).run()
+  agent = Agent(session)
+  try:
+    return await agent.run()
+  finally:
+    if PACK_ZIP:
+      await agent.pack()
 
 
 if __name__ == "__main__":

@@ -159,8 +159,13 @@ async def main():
             a.messages.append({"role": "tool", "tool_call_id": f"c{i}", "content": "p.md now holds 4000 bytes"})
         return a
     a = big(); a.shrink_turns = lambda: False
+    async def no_guard(): pass
+    a.squeeze = no_guard   # the 24 Dec hard guard (sim_guard.py) would also get it under; this reproduces the 23 Dec state
     await a.fit()
     check("8 reproduces: without the new step the prompt stays over the ceiling", a.estimate_prompt_tokens() > 10000)
+    a = big(); a.shrink_turns = lambda: False
+    await a.fit()
+    check("8 with shrink_turns() off, the hard guard alone gets under the ceiling", a.estimate_prompt_tokens() <= 10000)
     a = big(); await a.fit()
     last = [m for m in a.messages if m["role"] == "assistant"][-1]
     check("8 fit() now gets under the ceiling", a.estimate_prompt_tokens() <= 10000)
