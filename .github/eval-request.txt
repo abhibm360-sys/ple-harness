@@ -1,0 +1,6 @@
+MODE=eval
+MODEL_API=google-cloud/gemma-4-26b
+TASKS=cooling-water-flush-plan,lv-cable-sizing
+TRIALS=1
+PARALLEL=1
+MAX_TASK_MIN=150
