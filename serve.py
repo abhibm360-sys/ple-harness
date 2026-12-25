@@ -229,6 +229,29 @@ out(action="rebuilt" if old or damaged else "built", zip=z, files=sorted(new), h
 # more than LEDGER_STALE times for the same state.
 LEDGER_PUSHES = int(os.environ.get("LEDGER_PUSHES", "0"))
 LEDGER_STALE = 3
+# With the ledger on, the skeleton rule covers every file the task names, not
+# only the first one written (25 Dec: four of seven written, then two hours of
+# reading, and the three missing files made the whole hand-in invalid): after
+# each deliverable written, the names still missing are shown, and after
+# MISSING_GRACE further calls bash and read_file are refused, at most
+# SKELETON_REFUSALS times for the same missing files.
+MISSING_GRACE = 2
+MISSING_REMINDER = (
+    "\n[Still missing: {names}. One missing file can make the whole hand-in"
+    " invalid. Write a first version of each now with write_file, with every"
+    " column, key or section the task requires, before you read on.]"
+)
+MISSING_REFUSAL = (
+    "refused: {name} was not run. These deliverables do not exist yet: {names}."
+    " Your next call must be write_file for one of them: a first version with"
+    " every column, key or section the task requires and your best current"
+    " values. After that you may read and compute again."
+)
+# When this share of the time is left (comma-separated; empty: never), an agent
+# with unfinished deliverables is told once to stop reading and finish them.
+LATE_AT = [
+    float(x) for x in os.environ.get("LATE_AT", "").split(",") if x.strip()
+]
 # file names in the task statement; those that exist outside the output folder
 # are inputs
 NAMED_FILE = re.compile(
@@ -1127,6 +1150,10 @@ class Agent:
     self.written: list[str] = []
     # answers sent back over unfinished deliverables, and the last state seen
     self.ledger_pushed, self.ledger_last, self.ledger_same = 0, "", 0
+    # named deliverables still missing, tool calls since one was last written,
+    # calls refused over the same missing files, and late reminders given
+    self.absent: list[str] = []
+    self.since, self.absent_refused, self.late = 0, 0, 0
 
   async def run(self) -> str:
     """Runs the agent tool-calling loop until the task is complete.
@@ -1255,7 +1282,17 @@ class Agent:
             and bash_wrote_deliverable(args, self.task_text())
         )
         self.calls_made += 1
-        if self.gated(call["name"]) and not delivers:
+        self.since += 1
+        if self.held(call["name"]) and not delivers:
+          self.absent_refused += 1
+          await self.session.log(
+              f"missing files: refused {call['name']}"
+              f" ({', '.join(self.absent)[:200]})"
+          )
+          result = MISSING_REFUSAL.format(
+              name=call["name"], names=", ".join(self.absent[:12])
+          )
+        elif self.gated(call["name"]) and not delivers:
           self.refused += 1
           await self.session.log(f"skeleton rule: refused {call['name']}")
           result = SKELETON_REFUSAL.format(
@@ -1279,6 +1316,7 @@ class Agent:
               where = self.path(args["path"])
               if where not in self.written:
                 self.written.append(where)
+            await self.note_missing()
         if reply.finish == "length" and isinstance(args, str):
           result += (
               f" Your reply hit the {self.max_output}-token output limit; write"
@@ -1294,6 +1332,10 @@ class Agent:
           and not self.messages[-1]["content"].startswith("refused:")
       ):
         self.messages[-1]["content"] += SKELETON_REMINDER
+      if self.absent and not self.messages[-1]["content"].startswith("refused:"):
+        self.messages[-1]["content"] += MISSING_REMINDER.format(
+            names=", ".join(self.absent[:12])
+        )
       left = self.session.time_left()
       if left is not None:
         self.messages[-1]["content"] += f"\n[{int(left // 60)} minutes left]"
@@ -1313,6 +1355,59 @@ class Agent:
           )
       if self.prompt_tokens > self.compact_at():
         await self.compact()
+      last = await self.late_call()
+      if last:
+        self.messages.append({"role": "user", "content": last})
+
+  def held(self, name: str) -> bool:
+    """True if the missing-files rule refuses this call (see MISSING_GRACE)."""
+    return bool(
+        self.absent
+        and SKELETON_BY_CALLS
+        and not self.mcp
+        and name in ("bash", "read_file")
+        and self.since > MISSING_GRACE
+        and self.absent_refused < SKELETON_REFUSALS
+    )
+
+  async def note_missing(self) -> None:
+    """After a deliverable was written: which named files are still missing."""
+    if not LEDGER_PUSHES:
+      return
+    state = await self.ledger()
+    absent = list((state or {}).get("missing") or [])
+    if len(absent) < len(self.absent):
+      self.absent_refused = 0
+    self.absent, self.since = absent, 0
+
+  async def late_call(self) -> str | None:
+    """The one-time message at each share of time in LATE_AT, or None."""
+    left = self.session.time_left()
+    if (
+        not LEDGER_PUSHES
+        or left is None
+        or not self.total
+        or self.late >= len(LATE_AT)
+        or left > self.total * sorted(LATE_AT, reverse=True)[self.late]
+    ):
+      return None
+    while (
+        self.late < len(LATE_AT)
+        and left <= self.total * sorted(LATE_AT, reverse=True)[self.late]
+    ):
+      self.late += 1
+    state = await self.ledger()
+    bad, _ = self.ledger_lines(state) if state else ([], [])
+    if not bad:
+      return None
+    await self.session.log(f"late call: {' | '.join(bad)[:300]}")
+    return (
+        f"Only {int(left // 60)} minutes are left. Stop reading. These"
+        f" deliverables are unfinished: {' | '.join(bad[:14])}. Write each of"
+        " them now, whole, one write_file call per file, from your notes and"
+        " what you have computed, with no gap marks: your best engineering"
+        " value is worth more than TODO. Missing files first."
+    )
 
   def task_text(self) -> str:
     """The task statement, with any task file pinned to it."""

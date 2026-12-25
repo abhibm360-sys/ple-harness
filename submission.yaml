@@ -34,6 +34,9 @@ env:
   # the harness reads the deliverables itself: their state stands under the notes, and an answer given while
   # files are missing, broken or full of TODO marks is sent back with the list (at most this many times)
   LEDGER_PUSHES: "8"
+  # with 35% and again with 15% of the time left, an agent with unfinished files is told to stop reading and
+  # write them (25 Dec: 84 model calls, four of seven files written, the rest never)
+  LATE_AT: "0.35,0.15"
   RETRY_WAITS: "10,30,60,120,240"
   # free capacity fails for long stretches (503 "high demand"): when every retry has failed, wait five
   # minutes and try again while the task has time, rather than end the task

@@ -127,6 +127,39 @@ async def main():
     head = next(m["content"] for m in a.messages if str(m["content"]).startswith("Your notes"))
     check("7 the notes end with the state of the deliverables", done and "plan.csv" in head and "report.md" in head and "missing" in head.lower())
 
+    # 9 the skeleton rule covers every named file: reminder, refusal after two more calls, release when written
+    root, t, text = folder(); s = Real(root, text); ls = ("bash", {"command": "ls"})
+    a, users, out = await run(s, [reply([w(f"{t}/output/plan.csv", "id\n1\n")]), reply([ls]), reply([ls]), reply([ls]), reply([w(f"{t}/output/report.md", "# R\nx\n")]), reply([ls]),
+                                  reply([w(f"{t}/output/totals.json", "{}")]), reply([ls]), reply(text="done")])
+    tools = [m["content"] for m in a.messages if m["role"] == "tool"]
+    check("9 after the first file the others are named", "Still missing: report.md, totals.json" in tools[0] and "pump_schedule" not in tools[0])
+    check("9 two more calls run, the third is refused", tools[1].startswith("exit code 0") and tools[2].startswith("exit code 0") and tools[3].startswith("refused:") and "report.md" in tools[3])
+    check("9 writing one lifts the refusal and names the rest", "Still missing: totals.json" in tools[4] and tools[5].startswith("exit code 0"))
+    check("9 with all written nothing is said or refused", "Still missing" not in tools[6] and "Still missing" not in tools[7] and out == "done")
+    root, t, text = folder(); s = Real(root, text)
+    a, users, out = await run(s, [reply([w(f"{t}/output/plan.csv", "id\n1\n")])] + [reply([ls])] * 9 + [reply(text="done")] * 5)
+    tools = [m["content"] for m in a.messages if m["role"] == "tool"]
+    check("9 a model that will not write is refused three times, not for ever", sum(x.startswith("refused:") for x in tools) == 3 and tools[-1].startswith("exit code 0"))
+
+    # 10 the late call: once per share, with the list; silent when all is finished
+    serve.LATE_AT = [0.3, 0.12]
+    def clocked(vals):
+        it = iter(vals); return lambda: next(it, vals[-1])
+    root, t, text = folder(); s = Real(root, text); s.left = 9000.0; seen = {"n": 0}
+    real_left = lambda: 9000.0 if seen["n"] < 3 else 2500.0 if seen["n"] < 6 else 1000.0
+    s.time_left = real_left; orig = s.exec
+    async def ex(c, tt):
+        if c == "ls": seen["n"] += 1
+        return await orig(c, tt)
+    s.exec = ex
+    a, users, out = await run(s, [reply([w(f"{t}/output/plan.csv", "id\nTODO\n")])] + [reply([ls])] * 12 + [reply(text="done")] * 6)
+    late = [u for u in users if u.startswith("Only ")]
+    check("10 told once at each share, naming the unfinished files", len(late) == 2 and "report.md: missing" in late[0] and "plan.csv" in late[0] and late[0].startswith("Only 41 minutes") and late[1].startswith("Only 16 minutes"))
+    root, t, text = folder(); s = Real(root, text); s.time_left = clocked([9000.0] * 8 + [900.0])
+    a, users, out = await run(s, [reply([w(f"{t}/output/plan.csv", "id\n1\n")]), reply([w(f"{t}/output/report.md", "# R\nx\n")]), reply([w(f"{t}/output/totals.json", "{}")]), reply([ls]), reply(text="done")])
+    check("10 nothing to say when every file is finished", not [u for u in users if u.startswith("Only ")])
+    serve.LATE_AT = []
+
     # 8 stray closing tags are not an answer
     check("8 stray </thought> tags are removed", serve.visible("</thought></thought> </thought>") == "" and serve.visible("a</thought> b") == "a b" and serve.visible("<thought>x</thought>ok") == "ok" and serve.visible("ok <thought>x") == "ok")
     serve.LEDGER_PUSHES = 0
