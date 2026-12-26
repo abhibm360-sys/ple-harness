@@ -5,3 +5,8 @@
 2026-12-25 mv-conveyance-study,data-hall-device-takeoff,division-26-specifications
 2026-12-26 frame-extension-method,foundation-strategy,eor-review-corrections
 2026-12-27 data-hall-mep-routing,data-hall-mep-routing-offset,data-center-site-model
+2026-12-28 fire-test-validation-memo,landscape-sheet-revision,engineers-estimate-check
+2026-12-29 footing-settlement-verification,solar-supplemental-review,solar-witness-test-package
+2026-12-30 fire-solve-convergence,les-mesh-resolution,fill-compaction-acceptance
+2026-12-31 shoring-design-verification,emergency-spillway-check,pre-application-capacity-response
+2027-01-01 permission-to-operate-memo,backfeed-energization-reply,cooling-water-flush-plan
