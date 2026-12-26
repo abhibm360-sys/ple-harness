@@ -37,6 +37,14 @@ env:
   # with 35% and again with 15% of the time left, an agent with unfinished files is told to stop reading and
   # write them (25 Dec: 84 model calls, four of seven files written, the rest never)
   LATE_AT: "0.35,0.15"
+  # stages (26 Dec): a short survey that records facts with note_fact, then one stage per named deliverable in a
+  # fresh context carrying the task statement and the facts, with a handover of facts after each stage; 17 tasks
+  # at 0.0 showed the small window being spent on re-reading the project instead of on one file at a time
+  STAGES: "1"
+  FACTS_CHARS: "4000"
+  SURVEY_CALLS: "10"
+  SURVEY_SHARE: "0.15"
+  STAGE_MIN_SEC: "480"
   RETRY_WAITS: "10,30,60,120,240"
   # free capacity fails for long stretches (503 "high demand"): when every retry has failed, wait five
   # minutes and try again while the task has time, rather than end the task

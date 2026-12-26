@@ -254,6 +254,70 @@ LATE_AT = [
 ]
 # file names in the task statement; those that exist outside the output folder
 # are inputs
+# Stages (26 Dec): with a small model and a small window, one deliverable at a
+# time. A short survey stage records facts with note_fact; then each named
+# deliverable gets a stage of its own in a fresh context that carries the task
+# statement and the facts; after each stage the model hands over the facts
+# worth keeping. Tasks with their own tools (world tasks) keep the plain loop.
+STAGES = os.environ.get("STAGES", "0") != "0"
+FACTS_CHARS = int(os.environ.get("FACTS_CHARS", "4000"))
+SURVEY_CALLS = int(os.environ.get("SURVEY_CALLS", "10"))
+SURVEY_SHARE = float(os.environ.get("SURVEY_SHARE", "0.15"))
+STAGE_MIN_SEC = float(os.environ.get("STAGE_MIN_SEC", "480"))
+STAGE_PUSHES = 2
+STAGE_PASSES = 3
+HANDOVER_SEC = 150
+STAGE_OVER = "[stage over]"
+FACT_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "note_fact",
+        "description": (
+            "Keep a fact for the later stages of this task: a value with its"
+            " unit and source file, a format the task requires, or a decision."
+            " One short line per call. Facts stay in view in every later"
+            " stage; everything else is forgotten between stages."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {"text": {"type": "string"}},
+            "required": ["text"],
+        },
+    },
+}
+SURVEY_BRIEF = """
+
+This task is done in stages, and you are in stage 1 of {n}: the survey ({minutes} minutes). Read the instruction \
+file first, list the folders, and look at the head of each input the deliverables depend on. Record with note_fact: \
+the exact path, format and required columns or sections of every deliverable; the key inputs and where they are \
+(file, sheet, column); units and conventions; the deliverables' order of dependence. Do not write any deliverable in \
+this stage: the later stages write them one at a time with your facts in view. When the facts are recorded, answer \
+with one line."""
+FILE_BRIEF = """
+
+This task is done in stages, and you are in stage {k} of {n} ({minutes} minutes): produce {name}. Work on this file \
+only: read the sources it needs (the facts below say where), compute its values with code, and write the whole file \
+with write_file, where and in the format the task asks, with no gap marks such as TODO. Where a value is not settled \
+by the documents, use your best engineering value and record it as an assumption with note_fact. Record with \
+note_fact every number, source and decision a later file will need. The other deliverables have stages of their own: \
+do not write them now. When {name} is complete, answer with one line saying so."""
+FINAL_BRIEF = """
+
+Every stage of this task has run. Answer with the final summary: what was delivered, where, and the key results."""
+FACTS_HEAD = "\n\nFacts recorded so far (your own notes from the earlier stages):\n"
+HANDOVER_PROMPT = (
+    "This stage ends here. In at most 120 words, list the facts the later"
+    " stages must keep: numbers with units and their source file, decisions,"
+    " and what is still unfinished in this stage's file. One fact per line,"
+    " nothing else."
+)
+STAGE_PUSH = (
+    "Not finished: {state}. Write {name} now, whole, with write_file, from"
+    " the facts and what you have computed, with no gap marks. Then answer"
+    " with one line."
+)
+
+
 NAMED_FILE = re.compile(
     r"(?<![\w./*<-])((?:[\w.+-]+/)*[\w+-][\w.+-]*\.(?:csv|tsv|json|md|txt|xlsx"
     r"|docx|pptx|pdf|dxf|ifc|xml|html|ya?ml|svg|png|geojson|inp|py))\b",
@@ -1154,6 +1218,16 @@ class Agent:
     # calls refused over the same missing files, and late reminders given
     self.absent: list[str] = []
     self.since, self.absent_refused, self.late = 0, 0, 0
+    # stages: the facts kept between them, the stage in progress, the task
+    # message (kept across stages, with any pinned task file), and whether the
+    # final summary has been given
+    self.facts: list[str] = []
+    self.stage: dict[str, Any] | None = None
+    self.task_message: dict[str, Any] | None = None
+    self.ended = False
+    self.mcp_text = ""
+    if STAGES:
+      self.tools.append(FACT_TOOL)
 
   async def run(self) -> str:
     """Runs the agent tool-calling loop until the task is complete.
@@ -1180,33 +1254,54 @@ class Agent:
         if left is None
         else min(FINISH_MARGIN_SEC, max(left, 0) / 4)
     )
-    self.messages = [
-        {
-            "role": "system",
-            "content": SYSTEM.format(
-                workdir=self.session.workdir,
-                mcp=mcp,
-                minutes=int(left / 60) if left else "unlimited",
-            ),
-        },
-        {"role": "user", "content": self.session.instruction},
-    ]
+    self.mcp_text = mcp
+    self.task_message = {"role": "user", "content": self.session.instruction}
+    self.messages = [self.system_message(left=left), self.task_message]
+    if STAGES and not self.mcp:
+      return await self.run_stages()
+    return await self.loop()
+
+  def system_message(
+      self, brief: str = "", left: float | None = None
+  ) -> dict[str, Any]:
+    """The system message, with a stage brief and the facts when given."""
+    if left is None:
+      left = self.session.time_left()
+    content = SYSTEM.format(
+        workdir=self.session.workdir,
+        mcp=self.mcp_text,
+        minutes=int(left / 60) if left else "unlimited",
+    )
+    if brief:
+      content += brief
+      if self.facts:
+        content += FACTS_HEAD + self.facts_text()
+    return {"role": "system", "content": content}
+
+  async def loop(self) -> str:
+    """The tool-calling loop: until the answer is accepted, the stage is over,
+    or time is up (then the final summary)."""
     # head: the text of an answer cut off at the output limit
     nudges, head = 0, ""
     while True:
       left = self.session.time_left()
       if left is not None and left < self.finish_margin:
+        self.ended = True
         return await self.finish("Time is almost up.")
+      if self.stage and self.stage_over():
+        return STAGE_OVER
       if PROMPT_CEILING:
         await self.fit()
       try:
         reply = await self.complete(head=head)
       except OutOfTime:
+        self.ended = True
         return await self.finish(
             "Time is almost up, and the model is not answering."
         )
       # what it streamed is the answer if the summary call fails too
       except CutOff:
+        self.ended = True
         return await self.finish("Time is almost up.")
       except openai.OpenAIError as exc:
         # every retry failed: with time in hand, wait out the outage
@@ -1214,6 +1309,7 @@ class Agent:
         if not (OUTAGE_WAIT and transient(exc)):
           raise
         if left is not None and left - OUTAGE_WAIT < self.finish_margin:
+          self.ended = True
           return await self.finish(
               "Time is almost up, and the model is not answering."
           )
@@ -1257,7 +1353,9 @@ class Agent:
           self.messages.append({"role": "user", "content": STOP_PUSHBACK})
           continue
         if visible(reply.text) or nudges >= 2:
-          push = await self.unfinished()
+          push = await (
+              self.stage_unfinished() if self.stage else self.unfinished()
+          )
           if push:
             nudges = 0
             self.messages.append({"role": "user", "content": push})
@@ -1325,6 +1423,8 @@ class Agent:
         self.messages.append(
             {"role": "tool", "tool_call_id": call["id"], "content": result}
         )
+      if self.stage and self.stage_over():
+        return STAGE_OVER
       if (
           SKELETON_BY_CALLS
           and not self.wrote
@@ -1363,6 +1463,7 @@ class Agent:
     """True if the missing-files rule refuses this call (see MISSING_GRACE)."""
     return bool(
         self.absent
+        and not self.stage
         and SKELETON_BY_CALLS
         and not self.mcp
         and name in ("bash", "read_file")
@@ -1384,7 +1485,8 @@ class Agent:
     """The one-time message at each share of time in LATE_AT, or None."""
     left = self.session.time_left()
     if (
-        not LEDGER_PUSHES
+        self.stage
+        or not LEDGER_PUSHES
         or left is None
         or not self.total
         or self.late >= len(LATE_AT)
@@ -1408,6 +1510,217 @@ class Agent:
         " what you have computed, with no gap marks: your best engineering"
         " value is worth more than TODO. Missing files first."
     )
+
+  def facts_text(self) -> str:
+    """The facts as one text of at most FACTS_CHARS characters."""
+    lines, size = [], 0
+    for fact in self.facts:
+      if size + len(fact) + 3 > FACTS_CHARS:
+        lines.append(f"[... {len(self.facts) - len(lines)} more facts left out]")
+        break
+      lines.append("- " + fact)
+      size += len(fact) + 3
+    return "\n".join(lines)
+
+  async def note_fact(self, text: str = "") -> str:
+    """Keeps one fact for the later stages (the note_fact tool)."""
+    text = " ".join(str(text).split())[:300]
+    if not text:
+      return "error: text is empty"
+    if text not in self.facts:
+      self.facts.append(text)
+    kept = len(self.facts)
+    size = sum(len(f) + 3 for f in self.facts)
+    full = " The facts are at their limit; keep the next ones short." if size > FACTS_CHARS else ""
+    return f"kept ({kept} facts).{full}"
+
+  def stage_over(self) -> bool:
+    """True once the stage in progress has used its time or its calls."""
+    if not self.stage:
+      return False
+    until, calls = self.stage.get("until"), self.stage.get("calls")
+    if until is not None and time.monotonic() >= until:
+      return True
+    return bool(calls and self.calls_made >= calls)
+
+  def begin_stage(
+      self,
+      name: str | None,
+      brief: str,
+      until: float | None = None,
+      calls: int | None = None,
+  ) -> None:
+    """Starts a stage: a fresh context with the task, the brief and the facts."""
+    self.stage = {"name": name, "until": until, "calls": calls, "pushes": 0}
+    self.messages = [self.system_message(brief), self.task_message]
+    self.calls_made, self.refused, self.pushed = 0, 0, 0
+    self.since, self.absent_refused, self.absent = 0, 0, []
+    # the skeleton rule and the write reminder are for the file stages only
+    self.wrote = self.reminded = name is None
+    self.prompt_tokens = self.estimate_prompt_tokens()
+
+  async def stage_unfinished(self) -> str | None:
+    """In a file stage, the push-back while the file is missing or has gaps."""
+    name = self.stage["name"] if self.stage else None
+    if not name or self.stage["pushes"] >= STAGE_PUSHES:
+      return None
+    state = await self.ledger()
+    if not state:
+      return None
+    bad, _ = self.ledger_lines(state)
+    mine = [b for b in bad if b.split(":")[0] == name]
+    if not mine:
+      return None
+    self.stage["pushes"] += 1
+    await self.session.log(f"stage {name}: sent back ({self.stage['pushes']}): {mine[0][:200]}")
+    return STAGE_PUSH.format(state=mine[0], name=name)
+
+  async def stage_names(self) -> list[str]:
+    """The unfinished deliverables, missing ones first, in the task's order."""
+    state = await self.ledger()
+    if not state:
+      return []
+    bad, _ = self.ledger_lines(state)
+    names = []
+    for line in bad:
+      n = line.split(":")[0]
+      if n not in names:
+        names.append(n)
+    return names
+
+  async def missing_names(self) -> list[str]:
+    """Named files that exist nowhere under the task's folders, for tasks where
+    the ledger has no output folder to look at yet (no zip named, nothing
+    written). Never raises."""
+    try:
+      names = []
+      for match in NAMED_FILE.findall(self.task_text()):
+        if match not in names and match not in self.pinned:
+          names.append(match)
+      if not names:
+        return []
+      roots = [posixpath.dirname(p) for p in self.pinned] + [self.session.workdir]
+      roots = [r for r in dict.fromkeys(roots) if r and r != "/"]
+      config = base64.b64encode(
+          json.dumps({"names": names[:40], "roots": roots}).encode()
+      ).decode()
+      script = (
+          "python3 - <<'PLE_NAMES_EOF'\n"
+          "import base64, json, os, sys\n"
+          f"cfg = json.loads(base64.b64decode('{config}').decode())\n"
+          "have = set(); steps = 0\n"
+          "for root in cfg['roots']:\n"
+          "  for base, sub, files in os.walk(root):\n"
+          "    steps += 1\n"
+          "    if steps > 4000: break\n"
+          "    sub[:] = [x for x in sub if not x.startswith('.') and x != 'node_modules']\n"
+          "    have.update(files)\n"
+          "print(json.dumps([n for n in cfg['names'] if os.path.basename(n) not in have]))\n"
+          "PLE_NAMES_EOF"
+      )
+      result = await self.session.exec(script, 60)
+      lines = str(result.get("output", "")).strip().splitlines()
+      found = json.loads(lines[-1]) if lines else []
+      return [n for n in found if isinstance(n, str)]
+    except Exception as exc:  # pylint: disable=broad-except
+      try:
+        await self.session.log(f"missing names: failed ({type(exc).__name__}: {exc})"[:300])
+      except Exception:  # pylint: disable=broad-except
+        pass
+      return []
+
+  async def handover(self) -> None:
+    """One short call at the end of a stage: the facts worth keeping."""
+    if not self.stage or self.calls_made == 0:
+      return
+    name = self.stage["name"] or "survey"
+    left = self.session.time_left()
+    if left is not None and left < self.finish_margin + HANDOVER_SEC:
+      return
+    self.messages.append({"role": "user", "content": HANDOVER_PROMPT})
+    if PROMPT_CEILING:
+      await self.squeeze()
+    reserve = 0 if left is None else max(0.0, left - HANDOVER_SEC)
+    try:
+      text = visible(
+          (await self.complete(tool_choice="none", reserve=reserve, head="")).text
+      )
+    except (CutOff, openai.OpenAIError, OutOfTime) as exc:
+      await self.session.log(f"stage {name}: handover failed ({str(exc)[:120]})")
+      return
+    added = 0
+    for line in text.splitlines():
+      line = line.strip().lstrip("-*0123456789. ").strip()
+      if len(line) > 8 and line not in self.facts:
+        self.facts.append(f"[{name}] " + line[:300])
+        added += 1
+      if added >= 20:
+        break
+    await self.session.log(f"stage {name}: handover kept {added} facts ({len(self.facts)} in all)")
+
+  async def run_stages(self) -> str:
+    """The staged run: survey, one stage per deliverable, final summary."""
+    left = self.session.time_left()
+    total = self.total or 0
+    # the survey: a share of the time and a few calls
+    until = None
+    if left is not None:
+      until = time.monotonic() + max(120.0, min(SURVEY_SHARE * total, left - self.finish_margin))
+    names = await self.stage_names()
+    n = len(names) + 2
+    mins = int(SURVEY_SHARE * total / 60) if total else 10
+    self.begin_stage(None, SURVEY_BRIEF.format(n=n, minutes=mins), until, SURVEY_CALLS)
+    await self.session.log(f"stage survey: {len(names)} deliverables named, {mins} min")
+    out = await self.loop()
+    if self.ended:
+      return out
+    await self.handover()
+    done = 0
+    for _ in range(STAGE_PASSES):
+      names = await self.stage_names()
+      if not names and done == 0:
+        # no output folder to read yet: the named files that do not exist
+        names = await self.missing_names()
+      if not names:
+        break
+      for i, name in enumerate(names):
+        left = self.session.time_left()
+        budget = None
+        if left is not None:
+          spare = left - self.finish_margin - HANDOVER_SEC
+          if spare < STAGE_MIN_SEC / 2:
+            names = []
+            break
+          budget = max(STAGE_MIN_SEC, spare / (len(names) - i))
+          budget = min(budget, spare)
+        done += 1
+        k = done + 1
+        mins = int(budget / 60) if budget else 30
+        self.begin_stage(
+            name,
+            FILE_BRIEF.format(k=k, n=max(n, k + 1), name=name, minutes=mins),
+            None if budget is None else time.monotonic() + budget,
+        )
+        await self.session.log(f"stage {k}: {name}, {mins} min")
+        out = await self.loop()
+        if self.ended:
+          return out
+        await self.handover()
+      if not names:
+        break
+    if done == 0:
+      # nothing to stage (no deliverable named, or none missing): the plain
+      # loop, fresh, with the facts in view
+      self.stage = None
+      self.messages = [
+          self.system_message("\n\nThe survey stage is done." if self.facts else ""),
+          self.task_message,
+      ]
+      self.wrote = self.reminded = False
+      return await self.loop()
+    self.begin_stage(None, FINAL_BRIEF)
+    self.stage = None
+    return await self.finish("Every stage has run.")
 
   def task_text(self) -> str:
     """The task statement, with any task file pinned to it."""
@@ -2528,6 +2841,7 @@ class Agent:
           "read_file": self.read_file,
           "write_file": self.write_file,
           "edit_file": self.edit_file,
+          "note_fact": self.note_fact,
       }.get(name)
       return (
           clip(await handler(**args))
