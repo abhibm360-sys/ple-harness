@@ -41,6 +41,11 @@ env:
   # fresh context carrying the task statement and the facts, with a handover of facts after each stage; 17 tasks
   # at 0.0 showed the small window being spent on re-reading the project instead of on one file at a time
   STAGES: "1"
+  # 26 Dec evening: 35 model calls in 150 minutes, each stage spent on listing folders and never writing. Bash now
+  # runs in the task's own folder, the file tree stands in every stage brief, and in a file stage bash and read_file
+  # are refused after one call until the stage's file is written (three refusals at most)
+  STAGE_WRITE_BY: "1"
+  TREE_LINES: "40"
   FACTS_CHARS: "4000"
   SURVEY_CALLS: "10"
   SURVEY_SHARE: "0.15"
