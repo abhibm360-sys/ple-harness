@@ -149,7 +149,7 @@ async def main():
     real_left = lambda: 9000.0 if seen["n"] < 3 else 2500.0 if seen["n"] < 6 else 1000.0
     s.time_left = real_left; orig = s.exec
     async def ex(c, tt):
-        if c == "ls": seen["n"] += 1
+        if c == "ls" or c.endswith("; ls"): seen["n"] += 1   # bash now runs in the task folder (cd ...; ls)
         return await orig(c, tt)
     s.exec = ex
     a, users, out = await run(s, [reply([w(f"{t}/output/plan.csv", "id\nTODO\n")])] + [reply([ls])] * 12 + [reply(text="done")] * 6)

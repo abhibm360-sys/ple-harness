@@ -268,6 +268,19 @@ STAGE_PUSHES = 2
 STAGE_PASSES = 3
 HANDOVER_SEC = 150
 STAGE_OVER = "[stage over]"
+# in a file stage, after STAGE_WRITE_BY tool calls bash and read_file are refused until the stage's file is
+# written (26 Dec: with 35 model calls in 150 minutes, each stage spent its 4-5 calls listing folders)
+STAGE_WRITE_BY = int(os.environ.get("STAGE_WRITE_BY", "1"))
+TREE_LINES = int(os.environ.get("TREE_LINES", "40"))
+STAGE_REFUSAL = (
+    "refused: {name} was not run. In this stage write {file} first, whole, with write_file: a first version"
+    " from the task statement and the facts, with your best current values and no gap marks. After that you"
+    " may read sources and compute, then write it again."
+)
+TREE_HEAD = (
+    "\n\nThe task folder is {root}. Its files, two levels deep (do not list them again, and do not read the"
+    " task statement again: it is the first message):\n{tree}"
+)
 FACT_TOOL = {
     "type": "function",
     "function": {
@@ -1210,6 +1223,8 @@ class Agent:
     self.responses = MODEL.lower().startswith(RESPONSES_MODELS)
     self.finish_margin = FINISH_MARGIN_SEC
     self.pinned: dict[str, int] = {}
+    # the task's own folder under the workdir, and a short listing of it
+    self.root, self.tree = session.workdir, ""
     # container paths of the deliverables written with write_file/edit_file
     self.written: list[str] = []
     # answers sent back over unfinished deliverables, and the last state seen
@@ -1255,11 +1270,42 @@ class Agent:
         else min(FINISH_MARGIN_SEC, max(left, 0) / 4)
     )
     self.mcp_text = mcp
+    await self.find_root()
     self.task_message = {"role": "user", "content": self.session.instruction}
     self.messages = [self.system_message(left=left), self.task_message]
     if STAGES and not self.mcp:
       return await self.run_stages()
     return await self.loop()
+
+  async def find_root(self) -> None:
+    """The task's own folder: the first folder the task statement names under
+    the workdir (tasks say "You are working in /filesystem/<task>"), else the
+    workdir; and a short listing of it for the stage briefs. Never raises."""
+    self.root, self.tree = self.session.workdir, ""
+    try:
+      wd = self.session.workdir.rstrip("/") or "/"
+      seen = []
+      # only the folder the task says it works in ("You are working in `/filesystem/<task>`")
+      for m in re.finditer(
+          r"(?:working in|work in|workspace is|directory is)\s*[`'\"]?(" + re.escape(wd) + r"/[\w.+-]+(?:/[\w.+-]+)*)",
+          self.session.instruction, re.I,
+      ):
+        cand = m.group(1).rstrip("/.")
+        if cand != wd and cand not in seen and "." not in posixpath.basename(cand):
+          seen.append(cand)
+      for cand in seen[:2]:
+        r = await self.session.exec(f"test -d '{cand}' && echo yes", 20)
+        if "yes" in (r.get("output") or ""):
+          self.root = cand
+          break
+      if STAGES and not self.mcp:
+        r = await self.session.exec(
+            f"cd '{self.root}' && find . -maxdepth 2 -not -path '*/.*' | sort | head -n {TREE_LINES}", 30
+        )
+        lines = [l for l in (r.get("output") or "").splitlines() if l.strip() and not l.startswith("exit")]
+        self.tree = "\n".join(lines[:TREE_LINES])[:3000]
+    except Exception:  # pylint: disable=broad-except
+      pass
 
   def system_message(
       self, brief: str = "", left: float | None = None
@@ -1268,12 +1314,14 @@ class Agent:
     if left is None:
       left = self.session.time_left()
     content = SYSTEM.format(
-        workdir=self.session.workdir,
+        workdir=getattr(self, "root", None) or self.session.workdir,
         mcp=self.mcp_text,
         minutes=int(left / 60) if left else "unlimited",
     )
     if brief:
       content += brief
+      if self.tree:
+        content += TREE_HEAD.format(root=self.root, tree=self.tree)
       if self.facts:
         content += FACTS_HEAD + self.facts_text()
     return {"role": "system", "content": content}
@@ -1393,9 +1441,12 @@ class Agent:
         elif self.gated(call["name"]) and not delivers:
           self.refused += 1
           await self.session.log(f"skeleton rule: refused {call['name']}")
-          result = SKELETON_REFUSAL.format(
-              name=call["name"], calls=self.calls_made - 1
-          )
+          if self.stage and self.stage["name"]:
+            result = STAGE_REFUSAL.format(name=call["name"], file=self.stage["name"])
+          else:
+            result = SKELETON_REFUSAL.format(
+                name=call["name"], calls=self.calls_made - 1
+            )
         else:
           result = (
               await self.run_tool(call["name"], args)
@@ -1646,7 +1697,7 @@ class Agent:
           (await self.complete(tool_choice="none", reserve=reserve, head="")).text
       )
     except (CutOff, openai.OpenAIError, OutOfTime) as exc:
-      await self.session.log(f"stage {name}: handover failed ({str(exc)[:120]})")
+      await self.session.log(f"stage {name}: handover failed ({type(exc).__name__}: {str(exc)[:120]})")
       return
     added = 0
     for line in text.splitlines():
@@ -2218,6 +2269,15 @@ class Agent:
     (there the deliverable may be made through them), and at most
     SKELETON_REFUSALS times, so a model that cannot comply is not stopped.
     """
+    if self.stage and self.stage["name"]:
+      return bool(
+          STAGE_WRITE_BY
+          and not self.wrote
+          and not self.mcp
+          and name in ("bash", "read_file")
+          and self.calls_made > STAGE_WRITE_BY
+          and self.refused < SKELETON_REFUSALS
+      )
     return bool(
         SKELETON_BY_CALLS
         and not self.wrote
@@ -2871,7 +2931,7 @@ class Agent:
     return (
         path
         if path.startswith("/")
-        else posixpath.join(self.session.workdir, path)
+        else posixpath.join(getattr(self, "root", None) or self.session.workdir, path)
     )
 
   async def bash(self, command: str, timeout_sec: int = 120) -> str:
@@ -2889,6 +2949,9 @@ class Agent:
     left = self.session.time_left()
     if left is not None:
       cap = min(cap, max(1, int(left - self.finish_margin)))
+    root = getattr(self, "root", None)
+    if root and root != self.session.workdir:
+      command = f"cd '{root}' 2>/dev/null; " + command
     result = await self.session.exec(
         command, taskbridge.positive_int(timeout_sec, 120, cap)
     )
