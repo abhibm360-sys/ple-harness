@@ -273,6 +273,9 @@ STAGE_OVER = "[stage over]"
 STAGE_WRITE_BY = int(os.environ.get("STAGE_WRITE_BY", "1"))
 # after any file written in a file stage (a script that builds an xlsx, say), this many bash calls pass the gate
 STAGE_RUN_GRACE = int(os.environ.get("STAGE_RUN_GRACE", "2"))
+# A file longer than one tool result is read part by part: each read_file on the same path gives the next part. Without
+# it a small-context model reads the same file again and again and always gets the same text with the middle cut out.
+READ_PAGES = os.environ.get("READ_PAGES", "0") not in ("", "0")
 TREE_LINES = int(os.environ.get("TREE_LINES", "40"))
 STAGE_REFUSAL = (
     "refused: {name} was not run. In this stage write {file} first, whole, with write_file: a first version"
@@ -1240,6 +1243,7 @@ class Agent:
     # final summary has been given
     self.facts: list[str] = []
     self.stage: dict[str, Any] | None = None
+    self.pages: dict[str, tuple[int, int]] = {}  # long files: (hash, next part)
     self.task_message: dict[str, Any] | None = None
     self.ended = False
     self.mcp_text = ""
@@ -1608,6 +1612,7 @@ class Agent:
   ) -> None:
     """Starts a stage: a fresh context with the task, the brief and the facts."""
     self.stage = {"name": name, "until": until, "calls": calls, "pushes": 0, "grace": 0}
+    self.pages.clear()
     self.messages = [self.system_message(brief), self.task_message]
     self.calls_made, self.refused, self.pushed = 0, 0, 0
     self.since, self.absent_refused, self.absent = 0, 0, []
@@ -2985,7 +2990,37 @@ class Agent:
           " (python3, unzip -l, ...)"
       )
     text = data.decode("utf-8", "replace")
-    return self.pin(path, text) or text or "(empty file)"
+    return self.pin(path, text) or self.part(path, text) or text or "(empty file)"
+
+  def part(self, path: str, text: str) -> str:
+    """The next part of a file longer than one tool result, or "" when the file fits (or parts are switched off)."""
+    if not READ_PAGES or len(text) <= TOOL_RESULT_CHARS:
+      return ""
+    room = TOOL_RESULT_CHARS - 260 - len(path)
+    if room < 1000:
+      return ""
+    parts, start = [], 0
+    while start < len(text):
+      end = min(len(text), start + room)
+      if end < len(text):  # cut after a line end when there is one in the last fifth
+        line = text.rfind("\n", start + room * 4 // 5, end)
+        end = line + 1 if line > 0 else end
+      parts.append((start, end))
+      start = end
+    key, mark = self.path(path), hash(text)
+    seen, at = self.pages.get(key, (mark, 0))
+    at = at if seen == mark and at < len(parts) else 0
+    self.pages[key] = (mark, at + 1)
+    start, end = parts[at]
+    more = (
+        f"; call read_file on it again for part {at + 2}"
+        if at + 1 < len(parts)
+        else "; this is the end of the file"
+    )
+    return (
+        f"[{path}: part {at + 1} of {len(parts)}, characters {start + 1}-{end}"
+        f" of {len(text)}{more}]\n{text[start:end]}"
+    )
 
   async def write_file(
       self, path: str, content: str, append: bool = False

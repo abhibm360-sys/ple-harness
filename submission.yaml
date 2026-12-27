@@ -45,6 +45,7 @@ env:
   # runs in the task's own folder, the file tree stands in every stage brief, and in a file stage bash and read_file
   # are refused after one call until the stage's file is written (three refusals at most)
   STAGE_WRITE_BY: "1"
+  READ_PAGES: "1"
   TREE_LINES: "40"
   FACTS_CHARS: "4000"
   SURVEY_CALLS: "10"
