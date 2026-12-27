@@ -204,5 +204,20 @@ async def main():
     print("ALL PASS" if ok else "SOME FAILED")
     return ok
 
+# --- grace for running a script written in a file stage (27 Dec) ---
+async def _grace():
+    serve.STAGES, serve.STAGE_WRITE_BY, serve.STAGE_RUN_GRACE = True, 1, 2
+    s = Sess(); a = serve.Agent(s)
+    a.stage = {"name": "calc_book.xlsx", "until": None, "calls": None, "pushes": 0, "grace": 0}
+    a.wrote, a.mcp, a.calls_made, a.refused = False, None, 5, 0
+    before = a.gated("bash")
+    a.stage["grace"] = serve.STAGE_RUN_GRACE   # as set after a successful write_file in the stage
+    g1, g2, g3 = a.gated("bash"), a.gated("bash"), a.gated("bash")
+    return before, g1, g2, g3
+
 if __name__ == "__main__":
-    sys.exit(0 if asyncio.run(main()) else 1)
+    ok = asyncio.run(main())
+    b, g1, g2, g3 = asyncio.run(_grace())
+    ok2 = b and not g1 and not g2 and g3
+    print(("PASS" if ok2 else "FAIL"), "20 a script written in a file stage may be run twice before the gate closes again")
+    sys.exit(0 if ok and ok2 else 1)

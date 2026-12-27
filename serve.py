@@ -271,6 +271,8 @@ STAGE_OVER = "[stage over]"
 # in a file stage, after STAGE_WRITE_BY tool calls bash and read_file are refused until the stage's file is
 # written (26 Dec: with 35 model calls in 150 minutes, each stage spent its 4-5 calls listing folders)
 STAGE_WRITE_BY = int(os.environ.get("STAGE_WRITE_BY", "1"))
+# after any file written in a file stage (a script that builds an xlsx, say), this many bash calls pass the gate
+STAGE_RUN_GRACE = int(os.environ.get("STAGE_RUN_GRACE", "2"))
 TREE_LINES = int(os.environ.get("TREE_LINES", "40"))
 STAGE_REFUSAL = (
     "refused: {name} was not run. In this stage write {file} first, whole, with write_file: a first version"
@@ -1455,6 +1457,9 @@ class Agent:
           )
           # a write that failed (missing content, old_text not found, a
           # non-zero exit) has delivered nothing
+          if writes and not result.startswith("error:") and self.stage and self.stage["name"]:
+            # a script written in a file stage may be run: bash is allowed for the next calls
+            self.stage["grace"] = STAGE_RUN_GRACE
           if delivers and (
               not result.startswith("error:")
               if writes
@@ -1602,7 +1607,7 @@ class Agent:
       calls: int | None = None,
   ) -> None:
     """Starts a stage: a fresh context with the task, the brief and the facts."""
-    self.stage = {"name": name, "until": until, "calls": calls, "pushes": 0}
+    self.stage = {"name": name, "until": until, "calls": calls, "pushes": 0, "grace": 0}
     self.messages = [self.system_message(brief), self.task_message]
     self.calls_made, self.refused, self.pushed = 0, 0, 0
     self.since, self.absent_refused, self.absent = 0, 0, []
@@ -2270,6 +2275,9 @@ class Agent:
     SKELETON_REFUSALS times, so a model that cannot comply is not stopped.
     """
     if self.stage and self.stage["name"]:
+      if name == "bash" and self.stage.get("grace", 0) > 0:
+        self.stage["grace"] -= 1
+        return False
       return bool(
           STAGE_WRITE_BY
           and not self.wrote
