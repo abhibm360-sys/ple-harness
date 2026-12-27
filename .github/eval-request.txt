@@ -1,0 +1,6 @@
+MODE=eval
+MODEL_API=google-cloud/gemma-4-26b
+TASKS=footing-settlement-verification,solar-supplemental-review,solar-witness-test-package
+TRIALS=1
+PARALLEL=1
+MAX_TASK_MIN=150
