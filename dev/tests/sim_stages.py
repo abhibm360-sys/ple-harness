@@ -207,7 +207,7 @@ async def main():
 # --- grace for running a script written in a file stage (27 Dec) ---
 async def _grace():
     serve.STAGES, serve.STAGE_WRITE_BY, serve.STAGE_RUN_GRACE = True, 1, 2
-    s = Sess(); a = serve.Agent(s)
+    root, t, text = folder(); s = Real(root, text); a = serve.Agent(s)
     a.stage = {"name": "calc_book.xlsx", "until": None, "calls": None, "pushes": 0, "grace": 0}
     a.wrote, a.mcp, a.calls_made, a.refused = False, None, 5, 0
     before = a.gated("bash")
