@@ -72,6 +72,7 @@ jobs:
       trials: ${{ steps.mk.outputs.trials }}
       parallel: ${{ steps.mk.outputs.parallel }}
       max_task_min: ${{ steps.mk.outputs.max_task_min }}
+      export: ${{ steps.mk.outputs.export }}
     steps:
       - uses: actions/checkout@v4
         if: startsWith(github.ref, 'refs/heads/eval/') || github.event_name == 'schedule'
@@ -79,6 +80,7 @@ jobs:
         id: mk
         run: |
           set -euo pipefail
+          EXPORT=0
           TASKS='${{ inputs.tasks }}'
           if [ -f .github/eval-request.txt ] && [[ "$GITHUB_REF" == refs/heads/eval/* ]]; then
             set -a; . .github/eval-request.txt; set +a
@@ -98,7 +100,7 @@ jobs:
           fi
           echo "mode=$MODE" >> "$GITHUB_OUTPUT"; echo "model_api=$MODEL_API" >> "$GITHUB_OUTPUT"
           echo "trials=$TRIALS" >> "$GITHUB_OUTPUT"; echo "parallel=$PARALLEL" >> "$GITHUB_OUTPUT"
-          echo "max_task_min=$MAX_TASK_MIN" >> "$GITHUB_OUTPUT"
+          echo "max_task_min=$MAX_TASK_MIN" >> "$GITHUB_OUTPUT"; echo "export=$EXPORT" >> "$GITHUB_OUTPUT"
           echo "Request: mode=$MODE model=$MODEL_API tasks=${TASKS:-all} trials=$TRIALS parallel=$PARALLEL max_task_min=$MAX_TASK_MIN"
           if [ "$MODE" = "check" ]; then
             echo 'matrix=["__check__"]' >> "$GITHUB_OUTPUT"; exit 0
@@ -121,7 +123,10 @@ jobs:
     if: needs.plan.outputs.mode != 'skip'
     runs-on: ubuntu-latest
     timeout-minutes: 355
+    permissions:
+      contents: write   # EXPORT=1 runs commit artifacts/ to the dev-artifacts branch
     env:
+      EXPORT: ${{ needs.plan.outputs.export }}
       MODE: ${{ needs.plan.outputs.mode }}
       MODEL_API: ${{ needs.plan.outputs.model_api }}
       TRIALS: ${{ needs.plan.outputs.trials }}
@@ -162,6 +167,16 @@ jobs:
             tail -3 ple-harness/submission.yaml
           fi
           git -C ple-harness -c user.name=ci -c user.email=ci@local commit -qam "ci: model for this run" || true
+
+      # EXPORT=1 (the final run): the entry runs exactly as committed, and eval/run.py's own export goes to the
+      # dev-artifacts branch, task by task. The harness never sees that folder (the build strips artifacts/).
+      - name: Bring the artifacts exported so far
+        if: env.MODE == 'eval' && env.EXPORT == '1'
+        working-directory: ple-harness
+        run: |
+          git diff --quiet "$GITHUB_SHA" -- . || { echo "::error::a final run must use the committed entry unchanged (same MODEL_API, MAX_TASK_MIN=0)"; exit 1; }
+          if git fetch -q origin dev-artifacts; then git checkout -q FETCH_HEAD -- artifacts && git reset -q; fi
+          ls artifacts 2>/dev/null || echo "none yet"
 
       - name: Start the free-tier model proxy (google-cloud names served from the AI Studio key)
         if: startsWith(env.MODEL_API, 'google-cloud/')
@@ -284,6 +299,17 @@ jobs:
           [ -f proxy.log ] || exit 0
           grep -c " -> 200" proxy.log | xargs echo "successful model calls:"
           grep -v " -> 200" proxy.log | tail -n 60
+
+      - name: Commit the exported artifacts to dev-artifacts
+        if: env.MODE == 'eval' && env.EXPORT == '1'
+        working-directory: ple-harness
+        run: |
+          [ -f artifacts/manifest.json ] || { echo "::error::no artifacts exported"; exit 1; }
+          git config user.name "ple-harness ci"; git config user.email "ci@users.noreply.github.com"
+          if git fetch -q origin dev-artifacts; then git worktree add -q --detach /tmp/da FETCH_HEAD; else git worktree add -q --detach /tmp/da "$GITHUB_SHA"; fi
+          rsync -a --delete artifacts/ /tmp/da/artifacts/
+          cd /tmp/da && git add -f artifacts && git commit -qm "dev artifacts: ${{ matrix.task }}" && git push -q origin HEAD:refs/heads/dev-artifacts
+          git log --oneline | head -3; find artifacts -type f | head -40
 
       - name: Upload run output
         if: always() && env.MODE == 'eval'
