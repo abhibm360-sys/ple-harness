@@ -1,7 +1,7 @@
 {
   "format": 1,
   "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
-  "created": "2026-12-28T15:54:58Z",
+  "created": "2026-12-28T19:18:48Z",
   "harness": {
     "name": "plumbline",
     "model_api": "google-cloud/gemma-4-26b",
@@ -45,17 +45,34 @@
       "skipped": []
     },
     "fire-test-validation-memo": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "run": "fire-test-validation-memo",
       "trial": "fire-test-validation-memo__XLj5ZPY",
       "ended": "ok",
       "reward": 0.0,
       "tree": "80960f323d60d3b4ad69e4a9d68a24b247ba378ea15621d3f23679d047f518f3",
-      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "files": {
         "app/files/Firm/Standards/CFDME_Modeling_Standards_Fire_rev4.txt": "03aa042b3f05d41888337b8ac509987703449f04",
         "app/files/redbutte_full.txt": "a8a9c8999a0c117b632aee36c5c05d29d9a94ff3"
       },
       "final_message": "0f79629634b49423a94ec9200adb658cf30eb8ab",
+      "deleted": [],
+      "skipped": []
+    },
+    "landscape-sheet-revision": {
+      "run": "landscape-sheet-revision",
+      "trial": "landscape-sheet-revision__vWcDVjp",
+      "ended": "ok",
+      "reward": 0.103896,
+      "tree": "80960f323d60d3b4ad69e4a9d68a24b247ba378ea15621d3f23679d047f518f3",
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {
+        "app/files/create_memo.py": "93c15d8f8a6761b115ef785772760c76baf38199",
+        "app/files/output/memo_to_Callaway.docx": "e4fd0840e68f673cb0d669611d7b02cbeb3e1c86",
+        "app/files/output/memo_to_Callaway.txt": "6aa8c09ca2891ac959be1a963116dad4863ce5d0",
+        "app/files/output/memo_to_Callaway_draft.txt": "2ea594b37011e4332fa6831528de09165ffb3e09"
+      },
+      "final_message": "3d8342f5f39497dc261516551c3222b8f5d0a5af",
       "deleted": [],
       "skipped": []
     }
