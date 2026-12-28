@@ -1,7 +1,7 @@
 {
   "format": 1,
   "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
-  "created": "2026-12-28T19:18:48Z",
+  "created": "2026-12-28T23:11:17Z",
   "harness": {
     "name": "plumbline",
     "model_api": "google-cloud/gemma-4-26b",
@@ -60,12 +60,12 @@
       "skipped": []
     },
     "landscape-sheet-revision": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "run": "landscape-sheet-revision",
       "trial": "landscape-sheet-revision__vWcDVjp",
       "ended": "ok",
       "reward": 0.103896,
       "tree": "80960f323d60d3b4ad69e4a9d68a24b247ba378ea15621d3f23679d047f518f3",
-      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "files": {
         "app/files/create_memo.py": "93c15d8f8a6761b115ef785772760c76baf38199",
         "app/files/output/memo_to_Callaway.docx": "e4fd0840e68f673cb0d669611d7b02cbeb3e1c86",
@@ -73,6 +73,18 @@
         "app/files/output/memo_to_Callaway_draft.txt": "2ea594b37011e4332fa6831528de09165ffb3e09"
       },
       "final_message": "3d8342f5f39497dc261516551c3222b8f5d0a5af",
+      "deleted": [],
+      "skipped": []
+    },
+    "engineers-estimate-check": {
+      "run": "engineers-estimate-check",
+      "trial": "engineers-estimate-check__LXrqE63",
+      "ended": "ok",
+      "reward": 0.0,
+      "tree": "80960f323d60d3b4ad69e4a9d68a24b247ba378ea15621d3f23679d047f518f3",
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {},
+      "final_message": "0a9dd1e4e306dec4cfcd4f5b90e39ee5584f8574",
       "deleted": [],
       "skipped": []
     }
