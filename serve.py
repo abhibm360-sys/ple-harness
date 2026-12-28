@@ -38,7 +38,8 @@ without its own tools, bash and read_file are refused up to
 than the task's own, for test runs). With `PROMPT_CEILING` set, no request is
 sent over it: when compaction cannot get there, whole old turns are removed
 (`squeeze`). `PRELOAD_CHARS` (0: off) reads the task's input files (PDF, Word,
-Excel, text) into the system message before the first call. When the task statement names a .zip to deliver, the harness
+Excel, text) into the system message before the first call; `TURN_BUDGET` (0:
+none) limits the model turns of a task. When the task statement names a .zip to deliver, the harness
 builds it in the task container as the run ends (`pack`; `PACK_ZIP=0` turns
 that off).
 """
@@ -447,6 +448,9 @@ PIN_SUFFIXES = (".md", ".txt")
 # model does not spend its calls on finding and opening them. PRELOAD_CHARS characters in all (0: off); when the
 # files hold more, short files stay whole and long ones are cut in the middle, with a note saying so.
 PRELOAD_CHARS = int(os.environ.get("PRELOAD_CHARS", "0"))
+# At most this many model turns for a task (0: no limit), for an endpoint that allows a few calls a day. The model
+# is told how many are left after every turn, and with two left to write whatever is missing.
+TURN_BUDGET = int(os.environ.get("TURN_BUDGET", "0"))
 PRELOAD_FILES = 400
 PRELOAD_FILE_BYTES = 9_000_000
 PRELOAD_TEXT = (
@@ -1405,6 +1409,7 @@ class Agent:
     # the task's own folder under the workdir, and a short listing of it
     self.root, self.tree = session.workdir, ""
     self.pack_text = ""  # the text of the input files (PRELOAD_CHARS)
+    self.turns = 0  # model turns taken (TURN_BUDGET)
     # container paths of the deliverables written with write_file/edit_file
     self.written: list[str] = []
     # answers sent back over unfinished deliverables, and the last state seen
@@ -1550,6 +1555,10 @@ class Agent:
       if left is not None and left < self.finish_margin:
         self.ended = True
         return await self.finish("Time is almost up.")
+      if TURN_BUDGET and self.turns >= TURN_BUDGET - 1:
+        # the last turn is the summary
+        self.ended = True
+        return await self.finish("Your turns are used up.")
       if self.stage and self.stage_over():
         return STAGE_OVER
       if PROMPT_CEILING:
@@ -1581,6 +1590,7 @@ class Agent:
         )
         await asyncio.sleep(OUTAGE_WAIT)
         continue
+      self.turns += 1
       arguments = [parse_arguments(call) for call in reply.calls.values()]
       if reply.text or reply.calls:
         # A turn with neither (its output went to hidden reasoning, or a content
@@ -1707,6 +1717,15 @@ class Agent:
       left = self.session.time_left()
       if left is not None:
         self.messages[-1]["content"] += f"\n[{int(left // 60)} minutes left]"
+      if TURN_BUDGET:
+        turns = TURN_BUDGET - 1 - self.turns
+        self.messages[-1]["content"] += (
+            f"\n[{turns} turn(s) left, each may hold several tool calls]"
+            if turns > 2
+            else f"\n[{turns} turn(s) left: write every deliverable that is missing or unfinished now, complete and in"
+            " the required format, all in one reply]"
+        )
+      if left is not None:
         if (
             WRITE_NUDGE_AT
             and self.total

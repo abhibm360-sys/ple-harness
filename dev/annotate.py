@@ -46,12 +46,12 @@ def main():
             if os.path.isfile(f):
                 log += open(f, errors="replace").read() + "\n"
         lines = log.splitlines()
-        tools = collections.Counter(m.group(1) for l in lines if (m := re.search(r"\b(bash|read_file|write_file|edit_file|note_fact|mcp_find|mcp_call|\w+__\w+) \{", l)))
+        tools = collections.Counter(m.group(1) for l in lines if l.startswith("harness:") and (m := re.search(r"\b(bash|read_file|write_file|edit_file|note_fact|mcp_find|mcp_call|\w+__\w+) \{", l)))
         say("tools", ", ".join(f"{k} {n}" for k, n in tools.most_common(25)) + f"\nlog lines: {len(lines)}")
-        keep = [l[:230] for l in lines if re.search(r"stage |retry|failed|refused|context:|pack|zip|late call|error|summary|pushed back|429|503", l, re.I)]
+        keep = [l[:230] for l in lines if not l.startswith(("read_file", "http", "exec", "write_file")) and re.search(r"preload|turns are|stage |retry|failed|refused|context:|pack|zip|late call|error|summary|pushed back|429|503", l, re.I)]
         say("log 1", "\n".join(keep)[:LIMIT])
         say("log 2", "\n".join(keep)[-LIMIT:])
-        calls = [l[:200] for l in lines if re.search(r"\b(bash|read_file|write_file|mcp_call|\w+__\w+) \{", l)]
+        calls = [l[:200] for l in lines if l.startswith("harness:") and re.search(r"\b(bash|read_file|write_file|mcp_call|\w+__\w+) \{", l)]
         say("calls 1", "\n".join(calls)[:LIMIT])
         say("calls 2", "\n".join(calls)[-LIMIT:])
         out = ""

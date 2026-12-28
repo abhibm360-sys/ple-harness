@@ -42,6 +42,7 @@ PROXY_KEY = os.environ["MODEL_PROXY_KEY"]
 # served name -> (upstream model, requests per minute, input tokens per minute)
 MODELS = {
     "gemma-4-26b": ("gemma-4-26b-a4b-it", 28, 15000),
+    "gemini-3.8-flash": ("gemini-3.8-flash", 5, 240000),  # 20 requests a day
     "gemma-4-31b-it": ("gemma-4-31b-it", 28, 15000),
     "gemini-3.5-flash-lite": ("gemini-3.5-flash-lite", 14, 240000),
     "gemini-3.1-flash-lite": ("gemini-3.1-flash-lite", 14, 240000),
