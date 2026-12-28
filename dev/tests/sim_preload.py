@@ -38,6 +38,8 @@ async def main():
     check("pictures are named, not shown", "in/pic.png" in t and "not shown" in t); check("a broken file does not stop it", "could not be read as text" in t); check("hidden folders are left out", "SECRET" not in t)
     check("the whole pack stays within the limit", len(a.pack_text) < 20000 + 2500); check("the task statement is not touched", "FILE in/" not in a.session.instruction)
     check("short files whole, long ones share the rest", serve.share([10, 50, 1000, 2000], 1060) == [10, 50, 500, 500])
+    pack, cut = serve.reading_pack([("a/other.txt", "o" * 5000), ("b/CB-GEO-007_Settle.xlsx", "g" * 5000), ("c/short.txt", "s" * 10)], 9270, "Check calculation CB-GEO-007.")
+    check("a file the task names comes first and whole", pack.index("CB-GEO-007") < pack.index("other.txt") and "g" * 5000 in pack and "o" * 5000 not in pack and cut == 1)
     serve.PRELOAD_CHARS = 0; b = serve.Agent(Sess(root)); b.mcp_text = ""; await b.preload(); check("switched off: nothing added", b.pack_text == "")
     print(f"{n - bad} of {n} checks pass"); sys.exit(bool(bad))
 asyncio.run(main())

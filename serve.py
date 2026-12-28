@@ -599,9 +599,29 @@ def share(sizes: list[int], room: int) -> list[int]:
   return give
 
 
-def reading_pack(files: list[tuple[str, str]], room: int) -> tuple[str, int]:
-  """Joins the files' texts within `room` characters. Returns the text and how many files were cut."""
-  gives = share([len(t) for _, t in files], max(0, room - 90 * len(files)))
+def named_in(path: str, task: str) -> bool:
+  """True if the task statement names this file: its name, or a document number or long word of it."""
+  stem = posixpath.basename(path).rsplit(".", 1)[0].lower()
+  task = task.lower()
+  if stem in task:
+    return True
+  words = [w for w in re.split(r"[_\s]+", stem) if len(w) > 4 and any(c.isdigit() for c in w) and not w.isdigit()]
+  return any(w in task for w in words)
+
+
+def reading_pack(files: list[tuple[str, str]], room: int, task: str = "") -> tuple[str, int]:
+  """Joins the files' texts within `room` characters: files the task names first and, up to two thirds of the room,
+  whole; then the rest. Returns the text and how many files were cut."""
+  files = sorted(files, key=lambda f: not named_in(f[0], task))
+  first = sum(named_in(p, task) for p, _ in files)
+  room = max(0, room - 90 * len(files))
+  sizes = [len(t) for _, t in files]
+  gives = share(sizes[:first], room * 2 // 3)
+  gives += share(sizes[first:], room - sum(gives))
+  # what the rest did not need goes back to the files the task names
+  spare = room - sum(gives)
+  if spare > 0 and first:
+    gives[:first] = share(sizes[:first], sum(gives[:first]) + spare)
   out, cut = [], 0
   for (path, text), give in zip(files, gives):
     if give < len(text):
@@ -1516,7 +1536,7 @@ class Agent:
         files.append((name, await asyncio.to_thread(file_text, name, data)))
       if not files:
         return
-      text, cut = reading_pack(files, PRELOAD_CHARS)
+      text, cut = reading_pack(files, PRELOAD_CHARS, self.session.instruction)
       note = f"{cut} long file(s) are cut in the middle, where marked." if cut else "No file is cut."
       self.pack_text = PRELOAD_HEAD.replace("{cuts}", note) + text
       await self.session.log(
