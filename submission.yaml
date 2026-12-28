@@ -56,3 +56,4 @@ env:
   # minutes and try again while the task has time, rather than end the task
   OUTAGE_WAIT: "300"
   LOG_LEVEL: "info"
+  MAX_TASK_MIN: "20"
