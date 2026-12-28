@@ -1,0 +1,48 @@
+{
+  "format": 1,
+  "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+  "created": "2026-12-28T11:31:32Z",
+  "harness": {
+    "name": "plumbline",
+    "model_api": "google-cloud/gemma-4-26b",
+    "tree": "9464de83b1f564368639c1f5ee110b6f32617f6a20edc29519309baefe909a1f",
+    "files": {
+      ".github/eval-request.txt": "100644 a3f9e46461a3f5dec558a59fbb8ee978f5dd37a9",
+      ".github/nightly-queue.txt": "100644 268c1761169105d723d2d0a9ef3f8db41b78e00c",
+      ".github/workflows/dev-eval.yml": "100644 89709eb8ba171659507593854cf7077cd33b0bc9",
+      ".gitignore": "100644 fda3ba9bfb473fac576abce66431240652b74131",
+      "LICENSE": "100644 261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64",
+      "README.md": "100644 0b0dd57ab455495001589a922ffea5dd6d55f118",
+      "dev/annotate.py": "100644 39fe086d6fdc6964d6e42802c48108e125f84c49",
+      "dev/free_proxy.py": "100644 f63ebc4fe9d5f561514f472106b08e813275f60a",
+      "dev/tests/sim_budget.py": "100644 c1111a2e1484db2bd3477b5bca3666415d0d9b11",
+      "dev/tests/sim_guard.py": "100644 bf1d1b5fd6dee618500ac294b742fe4695740783",
+      "dev/tests/sim_ledger.py": "100644 2fa46d9ae70903b2dba99cdf56cc32b6e200f08a",
+      "dev/tests/sim_pages.py": "100644 29702c17bf1e1166d84cb9205c62aa3e0eb7dcab",
+      "dev/tests/sim_preload.py": "100644 354fe520737a2f5911ec353acc0c4222c87048aa",
+      "dev/tests/sim_skeleton.py": "100644 00b8a57480998b79ee49777bf24a41f6d3578a33",
+      "dev/tests/sim_stages.py": "100644 c7aa1024c7cbb3aaec61c70e42de3dbc7d4a76df",
+      "dev/tests/sim_stalls.py": "100644 6b8803ef2a894b49047aca97e352393eda2dc274",
+      "requirements.txt": "100644 3fcf18a5c87bbc59573aec7357f0f1dc7c9f399b",
+      "serve.py": "100644 0c202dc703241b1e0ad5e6179709c108081ef951",
+      "submission.yaml": "100644 bb4b7167225aa83adbd097c6d9a3146e2f42d684",
+      "taskbridge.py": "100644 26cc3d6cf8dbcaed859731ce9a6881f4ca8bfe40"
+    },
+    "commit": "4138dcdb3911e4649eb0432921564ee722f46c72",
+    "dirty": false
+  },
+  "tasks": {
+    "wind-diaphragm-shear": {
+      "run": "wind-diaphragm-shear",
+      "trial": "wind-diaphragm-shear__GcnLcwC",
+      "ended": "ok",
+      "reward": 0.0,
+      "tree": "9464de83b1f564368639c1f5ee110b6f32617f6a20edc29519309baefe909a1f",
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {},
+      "final_message": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+      "deleted": [],
+      "skipped": []
+    }
+  }
+}
