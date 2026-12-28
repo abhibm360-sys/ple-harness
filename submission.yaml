@@ -11,8 +11,8 @@ env:
   # request larger than that is refused every time, so every request stays near 10K: compact from 8K,
   # never send more than 10K (estimated), keep tool output short, and write notes from a bounded
   # transcript so the notes call fits too.
-  COMPACT_AT_TOKENS: "190000"
-  PROMPT_CEILING: "235000"
+  COMPACT_AT_TOKENS: "215000"
+  PROMPT_CEILING: "240000"
   NOTES_INPUT_CHARS: "0"
   TOOL_RESULT_CHARS: "30000"
   DIRECT_MCP_CHARS: "30000"
@@ -56,5 +56,5 @@ env:
   # minutes and try again while the task has time, rather than end the task
   OUTAGE_WAIT: "300"
   LOG_LEVEL: "info"
-  PRELOAD_CHARS: "420000"
-  TURN_BUDGET: "9"
+  PRELOAD_CHARS: "560000"
+  TURN_BUDGET: "18"

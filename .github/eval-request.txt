@@ -1,6 +1,6 @@
 MODE=eval
 MODEL_API=google-cloud/gemini-3.8-flash
-TASKS=footing-settlement-verification,cooling-water-flush-plan
+TASKS=footing-settlement-verification
 TRIALS=1
 PARALLEL=1
-MAX_TASK_MIN=60
+MAX_TASK_MIN=150
