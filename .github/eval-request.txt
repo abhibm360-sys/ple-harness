@@ -1,0 +1,6 @@
+MODE=eval
+MODEL_API=gemini/gemini-3.1-flash-lite
+TASKS=footing-settlement-verification,cooling-water-flush-plan
+TRIALS=1
+PARALLEL=1
+MAX_TASK_MIN=60

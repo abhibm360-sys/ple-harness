@@ -11,14 +11,14 @@ env:
   # request larger than that is refused every time, so every request stays near 10K: compact from 8K,
   # never send more than 10K (estimated), keep tool output short, and write notes from a bounded
   # transcript so the notes call fits too.
-  COMPACT_AT_TOKENS: "8000"
-  PROMPT_CEILING: "10000"
-  NOTES_INPUT_CHARS: "24000"
-  TOOL_RESULT_CHARS: "5000"
-  DIRECT_MCP_CHARS: "5000"
-  KEEP_RECENT_RESULTS: "3"
-  NOTES_MIN_TURNS: "6"
-  MAX_OUTPUT_TOKENS: "8000"
+  COMPACT_AT_TOKENS: "45000"
+  PROMPT_CEILING: "70000"
+  NOTES_INPUT_CHARS: "0"
+  TOOL_RESULT_CHARS: "20000"
+  DIRECT_MCP_CHARS: "30000"
+  KEEP_RECENT_RESULTS: "10"
+  NOTES_MIN_TURNS: "10"
+  MAX_OUTPUT_TOKENS: "16000"
   # a small model reads for hours without writing: after 35% of the time, remind it once
   WRITE_NUDGE_AT: "0.35"
   # ...and three dev tasks ended with no deliverable at all. After 6 tool calls without one, every result
@@ -27,7 +27,7 @@ env:
   SKELETON_REFUSALS: "3"
   # the task's own instruction file (task.md), once read, stays in the task statement: it says what to
   # deliver and where, and was being clipped and then compacted away
-  PIN_TASK_FILE_CHARS: "12000"
+  PIN_TASK_FILE_CHARS: "30000"
   # the task's zip of deliverables (output/submission.zip on 12 dev tasks) is built by the harness when the
   # run ends, from the output folder and whatever zip the model made; the model alone built it wrongly or not at all
   PACK_ZIP: "1"
@@ -44,11 +44,11 @@ env:
   # 26 Dec evening: 35 model calls in 150 minutes, each stage spent on listing folders and never writing. Bash now
   # runs in the task's own folder, the file tree stands in every stage brief, and in a file stage bash and read_file
   # are refused after one call until the stage's file is written (three refusals at most)
-  STAGE_WRITE_BY: "1"
+  STAGE_WRITE_BY: "6"
   READ_PAGES: "1"
   TREE_LINES: "40"
-  FACTS_CHARS: "4000"
-  SURVEY_CALLS: "10"
+  FACTS_CHARS: "12000"
+  SURVEY_CALLS: "25"
   SURVEY_SHARE: "0.15"
   STAGE_MIN_SEC: "480"
   RETRY_WAITS: "10,30,60,120,240"
