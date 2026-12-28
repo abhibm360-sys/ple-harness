@@ -48,7 +48,8 @@ on:
 # A push to a branch named eval/<anything> runs the request in .github/eval-request.txt (MODE, MODEL_API,
 # TASKS, TRIALS, PARALLEL, MAX_TASK_MIN), so runs can be started without the Actions UI. Runs queue: they share one quota.
 concurrency:
-  group: dev-eval-${{ (github.ref == 'refs/heads/main' && github.event_name != 'schedule') && 'check' || 'eval' }}
+  # eval/x-<model> branches run other models on quotas of their own, so they do not wait for (or cancel) the queue
+  group: dev-eval-${{ (github.ref == 'refs/heads/main' && github.event_name != 'schedule') && 'check' || (startsWith(github.ref, 'refs/heads/eval/x-') && github.ref_name || 'eval') }}
   cancel-in-progress: false
 
 env:
@@ -272,6 +273,10 @@ jobs:
           for f in runs/${{ matrix.task }}/attempt*/jobs/dev/*/result.json; do
             echo "::group::$f"; python3 -c "import json,sys; r=json.load(open(sys.argv[1])); print(json.dumps({k:r.get(k) for k in ('exception_info','agent_result','verifier_result')}, indent=1, default=str)[:4000])" "$f"; echo "::endgroup::"
           done
+
+      - name: Outcome as annotations (readable over the REST API)
+        if: always() && env.MODE == 'eval'
+        run: python3 ple-harness/dev/annotate.py "ple/runs/${{ matrix.task }}" proxy.log || true
 
       - name: Proxy log (pacing, retries)
         if: always() && startsWith(env.MODEL_API, 'google-cloud/')
