@@ -1,14 +1,14 @@
 {
   "format": 1,
   "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
-  "created": "2026-12-28T11:31:32Z",
+  "created": "2026-12-28T15:54:58Z",
   "harness": {
     "name": "plumbline",
     "model_api": "google-cloud/gemma-4-26b",
-    "tree": "9464de83b1f564368639c1f5ee110b6f32617f6a20edc29519309baefe909a1f",
+    "tree": "80960f323d60d3b4ad69e4a9d68a24b247ba378ea15621d3f23679d047f518f3",
     "files": {
-      ".github/eval-request.txt": "100644 a3f9e46461a3f5dec558a59fbb8ee978f5dd37a9",
-      ".github/nightly-queue.txt": "100644 268c1761169105d723d2d0a9ef3f8db41b78e00c",
+      ".github/eval-request.txt": "100644 7a5bef8305ac160c77b429204676b56227407b62",
+      ".github/nightly-queue.txt": "100644 f8feac4cd3a1aad117df18d2e55282cea2650971",
       ".github/workflows/dev-eval.yml": "100644 89709eb8ba171659507593854cf7077cd33b0bc9",
       ".gitignore": "100644 fda3ba9bfb473fac576abce66431240652b74131",
       "LICENSE": "100644 261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64",
@@ -25,22 +25,37 @@
       "dev/tests/sim_stalls.py": "100644 6b8803ef2a894b49047aca97e352393eda2dc274",
       "requirements.txt": "100644 3fcf18a5c87bbc59573aec7357f0f1dc7c9f399b",
       "serve.py": "100644 0c202dc703241b1e0ad5e6179709c108081ef951",
-      "submission.yaml": "100644 bb4b7167225aa83adbd097c6d9a3146e2f42d684",
+      "submission.yaml": "100644 8b2cec5e0e15d74b128a7a214d9a7b060a285013",
       "taskbridge.py": "100644 26cc3d6cf8dbcaed859731ce9a6881f4ca8bfe40"
     },
-    "commit": "4138dcdb3911e4649eb0432921564ee722f46c72",
+    "commit": "2a9bb386d46e676063ceea36fa133f80670c1ae2",
     "dirty": false
   },
   "tasks": {
     "wind-diaphragm-shear": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "run": "wind-diaphragm-shear",
       "trial": "wind-diaphragm-shear__GcnLcwC",
       "ended": "ok",
       "reward": 0.0,
       "tree": "9464de83b1f564368639c1f5ee110b6f32617f6a20edc29519309baefe909a1f",
-      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "files": {},
       "final_message": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+      "deleted": [],
+      "skipped": []
+    },
+    "fire-test-validation-memo": {
+      "run": "fire-test-validation-memo",
+      "trial": "fire-test-validation-memo__XLj5ZPY",
+      "ended": "ok",
+      "reward": 0.0,
+      "tree": "80960f323d60d3b4ad69e4a9d68a24b247ba378ea15621d3f23679d047f518f3",
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {
+        "app/files/Firm/Standards/CFDME_Modeling_Standards_Fire_rev4.txt": "03aa042b3f05d41888337b8ac509987703449f04",
+        "app/files/redbutte_full.txt": "a8a9c8999a0c117b632aee36c5c05d29d9a94ff3"
+      },
+      "final_message": "0f79629634b49423a94ec9200adb658cf30eb8ab",
       "deleted": [],
       "skipped": []
     }

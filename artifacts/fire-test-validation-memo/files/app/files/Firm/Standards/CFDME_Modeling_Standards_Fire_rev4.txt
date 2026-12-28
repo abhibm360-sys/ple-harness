@@ -1,0 +1,250 @@
+THE CFD ME | Tucson, Arizona | CFD Modeling Standards — Fire & Buoyant Flows | rev 4 | Effective 08/15/2025
+
+Document: CFDME_Modeling_Standards_Fire_rev4 Author of record: Marguerite Falk, PE — Technical Director &
+Reviewing Engineer Registration: Arizona PE #42798 Supersedes: rev 3 (effective 02/01/2024) Distribution:
+Firm-internal. All engineers and contracted CFD personnel performing fire, plume, wildfire, cavity-wall, or
+buoyant-flow work under the CFD ME name.
+
+1. Purpose & Scope
+This standard is the firm-internal governing document for every CFD analysis undertaken by The CFD ME that
+involves combustion, fire-driven buoyancy, wildland or WUI fire behaviour, compartment fires, plume dispersion from
+thermal sources, or conjugate heat transfer through fire-exposed building assemblies. It applies to work performed by
+employees of the firm, by remote engineers under a CFD ME employment agreement, and to any CFD hours
+procured from an outside laboratory or contract shop. Where a subcontracted case is delivered against a CFDME
+project number, the deliverable is expected to conform to this standard on receipt; deviations must be identified in the
+transmittal and corrected before the case enters the firm's verification queue.
+The standard is normative. Sections use "shall" and "must" for mandatory provisions, "should" for recommended
+practice, and "may" for permitted alternatives. Where this document differs from a general-purpose CFD reference or
+from a client-supplied specification, this document governs firm work product; a client-driven deviation shall be
+captured in writing under the change-order provisions of the applicable Statement of Work.
+The scope of this rev 4 explicitly includes:
+
+• Open-atmosphere fire and wildfire simulations under wind loading.
+• Compartment and enclosure fire simulations.
+• Multi-region conjugate heat transfer through building assemblies exposed to a design fire, including double-wythe
+and cavity-wall constructions.
+
+• Verification of mesh and time-step resolution for large-eddy simulations (LES) of buoyant reacting flow.
+• Validation of firm predictions against certified third-party fire-endurance testing.
+The scope explicitly excludes non-reacting external aerodynamics, forced-ventilation HVAC problems below the
+combustion threshold, and high-altitude compressible aerodynamics. Those regimes are governed by separate firm
+standards and are called out in Section 7 of this document.
+
+2. Regime Selection
+Fire problems shall be classified by the ratio of the incident wind velocity to the buoyancy-driven plume velocity scale
+before any solver is selected. The controlling non-dimensional group is the Froude number formed on the
+characteristic fire diameter:
+Fr = u_wind / sqrt(g·D)
+where u_wind is the design wind speed at plume height, g is gravitational acceleration, and D is the
+characteristic fire diameter (for a distributed source, the equivalent-area diameter of the LES sub-domain segment).
+Three regimes are recognised:
+1. Buoyancy-dominated (still-air) plume — Fr much less than 1. The plume rises vertically; wind is negligible.
+This regime admits a still-air buoyant treatment. 2. Mixed convection - Fr of order one, i.e. u_wind
+~ sqrt(g·D). Wind and buoyancy contribute comparable momentum. The plume tilts, entrainment is asymmetric,
+and the puffing structure interacts with the incoming boundary layer. This regime must be solved as a wind-forced,
+buoyancy-reacting problem using the full fire solver package of Section 3. Substituting a still-air buoyant plume
+when wind is present is prohibited under this standard, regardless of how "small" the wind appears in comparison to
+the flame length. 3. Momentum-dominated — Fr much greater than 1. Wind dominates. Buoyancy still matters for
+flame tilt and for near-source combustion but the far-field plume behaves as a passive scalar in a shear flow.
+The regime call shall be made and recorded in the case setup memo at project kickoff. For the firm's Sonoran Desert
+WUI design envelope (20-ft winds of 5–12 m/s over fire diameters of order a few metres), the ratio is order one and
+the regime is mixed convection; this call has been made once at the firm level and shall not be re-argued
+
+case-by-case within that envelope.
+Where the site meteorology or fuel model places a case outside the envelope for which a regime call already exists,
+the responsible engineer shall compute Fr, record the value in the setup memo, and select the regime from the
+classification above. Reviewers shall reject any case in which the regime is not identified in writing before the solver is
+chosen.
+
+3. Fire Solver Package
+For all cases in the mixed-convection or buoyancy-dominated regimes with combustion present, the firm shall use the
+fireFoam solver family: a reacting, buoyant, low-Mach, large-eddy simulation solver derived from the OpenFOAM
+reacting-flow codebase. rev 4 mandates the following solver stack and configuration.
+3.1 Solver. The solver is fireFoam. It shall be built against the firm's supported OpenFOAM version and pulled from
+the firm reference-case library rather than assembled from external sources at case start.
+3.2 Wind inlet. The atmospheric wind boundary shall use atmBoundaryLayerInletVelocity with the site
+roughness length, reference height, and reference velocity taken from the project's site meteorological pull. The
+companion turbulence quantities (k, epsilon or omega as applicable to the SGS closure) shall use their matching
+atmBoundaryLayer* boundary conditions so that the inlet profile is thermodynamically and turbulently
+self-consistent. Uniform-velocity inlets, plug flow, or synthetic-turbulence generators bolted onto a uniform inlet shall
+not be used for open-atmosphere fire cases.
+3.3 Combustion model. The combustion closure shall be EDC combustion — the Eddy Dissipation Concept, in the
+finite-rate variant that couples the mean chemistry to the sub-grid strain-rate. Infinitely-fast Arrhenius,
+mixture-fraction-only, and non-reacting passive-scalar surrogates for the fire shall not be substituted.
+3.4 Radiation model. The radiation closure shall be fvDOM, the finite-volume Discrete Ordinates Method, with the
+number of angular directions and the wavelength banding chosen from the firm reference table for the fuel and flame
+temperature range. The absorption/emission coefficients for participating media shall be set consistent with the
+combustion product composition, not defaulted. Simple radiation models (P1, view-factor) shall not substitute for
+fvDOM in cases where cavity or enclosure radiation participates in the heat balance.
+3.5 Thermophysical properties. Fluid-region properties (species, transport, thermo) shall use the JANAF/NASA
+polynomials shipped with the firm reference library. Solid-region properties (concrete, steel, gypsum, insulation,
+printed masonry, and any purpose-built assembly material) shall be temperature-dependent: k, rho, and cp shall
+each be entered as a temperature-tabulated function or a supported polynomial fit over the design temperature
+range. Constant-property short-cuts for solid regions in fire cases are not permitted.
+3.6 Forbidden substitutions. rev 4 explicitly forbids substituting a steady HVAC configuration (buoyantSimpleFoam
+or any other steady RANS buoyant solver) for the fireFoam package in any case in scope of this standard. The
+steady HVAC solver family is validated for interior building airflow at metre-per-second-scale velocities without
+combustion or radiation; it is not a permissible starting point for fire work.
+
+4. Transient Behaviour and Time-Step Control
+Buoyant fire plumes are not stationary flows. The plume necks, sheds, and re-forms at a characteristic frequency that
+depends only on the fire diameter and gravity. The empirical Cetegen–Ahmed relationship, adopted by the firm as
+normative for design fires in the buoyancy-dominated and mixed-convection regimes, gives the puffing frequency as
+f = 1.5 · D^(-1/2) Hz
+with D in metres. This is a physical property of the plume, not a numerical artefact.
+Worked example. For a firm-standard LES sub-domain segment of D = 3.0 m, the puffing frequency is
+f = 1.5 · (3.0)^(-1/2) = 0.87 Hz
+corresponding to a puffing period of approximately 1.15 s. Every LES run at this diameter shall be expected to display
+monitor-point oscillation at this frequency; that oscillation is the signature of physically-resolved plume dynamics.
+No time-invariant resolution. Because the plume oscillates at a finite, deterministic, physical frequency, no
+time-invariant flow field exists that any residual-tolerance schedule can converge to.
+Time-step control. Transient LES shall use adaptive time-stepping keyed to the Courant number. The following
+controlDict entries are mandatory:
+
+• application fireFoam;
+• adjustTimeStep yes;
+• maxCo 0.9;
+• maxDeltaT <case-specific ceiling, typically 0.01 s>;
+• writeControl adjustableRunTime;
+• writeInterval <chosen so that at least 25 samples per puffing period are captured on
+monitors>;
+The writeControl adjustableRunTime setting is required so that write intervals are pegged to wall-clock time
+in the simulation rather than to solver iteration count, which permits the puffing signal to be sampled at a uniform rate.
+Simulated end times shall span a minimum of 20 puffing periods after the initial transient has cleared, so that
+averages, spectra, and RMS quantities are formed on a statistically meaningful window. For a 3.0 m fire that is a
+simulated interval of no less than approximately 23 seconds of physical time, exclusive of startup.
+
+5. Turbulence Modeling
+The turbulence closure for cases in scope of this standard is large-eddy simulation. The sub-grid-scale (SGS) closure
+shall be either:
+
+• Dynamic Smagorinsky — with the standard Germano–Lilly dynamic procedure and a firm-default test-filter width
+of twice the mesh spacing; or
+
+• WALE (Wall-Adapting Local Eddy-viscosity) — preferred where solid boundaries carry a significant fraction of
+the thermal load, because WALE returns the correct near-wall scaling of the SGS viscosity without requiring van
+Driest damping.
+The choice between the two shall be recorded in the case setup memo. Static Smagorinsky with a hand-tuned
+constant, k-epsilon variants applied to LES, and hybrid RANS/LES formulations are not permitted under rev 4 for
+cases in scope.
+Wall functions at solid boundaries shall be the OpenFOAM standard high-Reynolds treatment appropriate to the SGS
+closure and the local y+ range. The mesh at solid walls shall be sized so that the first-cell y+ stays within the
+recommended band for the chosen wall function across the design range of the flow, and this shall be verified after
+the initial transient by inspection of the wall-shear field.
+
+6. Multi-Region Conjugate Heat Transfer for Cavity-Wall Assemblies
+Fire-exposed building assemblies in the firm's project portfolio are commonly double-wythe (double-leaf) cavity
+constructions with a solid outer leaf, an internal air cavity, and a solid inner leaf. The two leaves are typically
+connected by discrete metallic ties (galvanized-steel truss ties or comparable) at regular vertical spacing, embedded
+some distance into each leaf. These ties are a metallic thermal bridge across the assembly and, in ASTM E119
+practice, they set the single-point temperature-rise criterion.
+For any such assembly under a design fire, the CFD case shall be a multi-region conjugate heat transfer setup,
+not a single-region simulation with lumped-wall boundary conditions. The following region topology is mandatory:
+1. Outer leaf — solid region. Temperature-dependent k, rho, cp per the firm concrete table. Cell size at the
+fire-exposed face fine enough to resolve the thermal boundary layer. 2. Cavity — fluid region with participating
+radiation. Air properties temperature-dependent; radiation solved with fvDOM as in Section 3; cavity emissivities set
+from the firm assembly library. 3. Inner leaf — solid region. Same treatment as the outer leaf. 4. Ties — each metallic
+tie is a separate solid region, geometrically embedded through both leaves and terminating in the cavity air. Ties are
+not represented as a smeared conductivity on the leaf regions and are not omitted. Steel k, rho, cp are
+temperature-dependent over the design temperature range.
+Region-to-region coupling at every solid–solid and solid–fluid interface shall use the OpenFOAM chtMultiRegion*
+coupled boundary conditions with matched temperature and heat flux across the interface. Contact resistance at
+tie-concrete embedments shall be applied when a firm-approved value is available; where no value is available,
+perfect thermal contact is the conservative default for single-point temperature-rise prediction.
+
+Mesh refinement. Refinement zones shall be defined at every tie–concrete interface, so that the concentrated
+conduction into the tie is captured with cell dimensions at least a factor of four finer than the bulk leaf mesh at the
+embedment. Failure to refine at tie–concrete interfaces has been observed in past casework to underpredict the
+single-point temperature rise and thereby to overpredict endurance; rev 4 mandates the refinement to eliminate that
+failure mode.
+
+7. Cross-Regime Transfer
+Validated status attaches to a case within an envelope, not to a directory. A case is validated for the physical
+regime, the boundary conditions, the fuel model, the geometry, and the solver package under which it was verified
+against a reference. Copying the case directory to a new project and changing the geometry does not carry the
+validation with the copy.
+Geometry and mesh topology are regime-independent: a well-formed hexahedral mesh of a printed-concrete wall
+assembly is a well-formed mesh whether the outer boundary condition is a fire, a wind load, or a room-air HVAC inlet.
+Physics, however, is regime-dependent. When the regime changes, the following shall be rebuilt from first principles
+and not carried across:
+
+• Freestream and inlet conditions (wind speed, direction, roughness, ambient temperature, humidity).
+• Solver selection (fireFoam vs. non-reacting solver vs. steady HVAC solver vs. compressible aerodynamics
+solver).
+
+• Combustion model (present with EDC, absent, or substituted per Section 3).
+• Radiation model (fvDOM with participating media, absent, or reduced-order).
+• Turbulence closure (LES SGS choice, RANS, hybrid — per the regime call).
+• Thermophysical property treatment (temperature-dependent vs. constant).
+Reuse is prohibited without full physics rebuild. In particular:
+
+• A validated non-reacting external-aerodynamics case (e.g. from prior aerospace work) shall not be extended into
+a fire case by adding a heat-release term. The compressible non-reacting envelope does not overlap the
+reacting-buoyant envelope, and the freestream density, the inlet turbulence, the solver, and the closures all differ.
+
+• A validated HVAC interior-building-airflow case (steady, low-velocity, no combustion, no radiation, adiabatic
+external walls) shall not be carried forward into any case in scope of this standard without a full physics rebuild.
+The HVAC envelope does not overlap the fire or plume regime; validated status in the former regime confers no
+validated status in the latter.
+
+• A validated aerospace high-altitude compressible case shall not be pulled forward as the physics basis for a
+ground-level fire simulation.
+Where a project geometry and a good mesh already exist from an earlier case in a different regime, they may be
+retained and re-used; the physics on top of them shall be built new to this standard. Case-directory reuse without a
+physics rebuild has been the root cause of firm rework in the past and rev 4 is explicit that it is not acceptable
+practice.
+
+8. Verification and Validation
+Verification (numerical correctness of the solve) and validation (agreement with physical reference) are governed by
+separate firm procedures and are not restated in full here.
+
+• Mesh and time-step verification, LES resolution acceptance (D*/dx and Pope resolved-TKE tests), and the scope
+of applicability of Roache/Richardson grid-convergence-index methods shall follow the current revision of the firm
+QA Verification Standard — Mesh & Resolution. Engineers shall consult it before setting up any
+three-grid or resolution study; the scope statement in it governs which verification methods are permissible for
+LES versus for steady RANS work.
+
+• Validation against physical reference - the E = S - D formulation, validation uncertainty u_val, and
+the firm acceptance criterion — shall follow the current revision of the firm Validation QA Procedure & Acceptance
+Criterion, which is itself aligned with ASME V&V 20. Certified third-party test reports are the required source
+of the reference value D; it governs the treatment of client-amended data.
+
+The verification and validation sections of any project report shall cite the current revision numbers of both standards in
+force at the time the report is issued.
+
+9. References
+• OpenFOAM Foundation, OpenFOAM User Guide, chapters covering the fireFoam solver family,
+chtMultiRegionFoam conjugate heat transfer, atmBoundaryLayer* boundary conditions, and the fvDOM
+radiation model. Firm licence held; consulted for solver terminology and dictionary syntax.
+
+• ASME V&V 20-2009, Standard for Verification and Validation in Computational Fluid Dynamics and Heat Transfer.
+Invoked through firm document the Validation Procedure.
+
+• ASTM E119, Standard Test Methods for Fire Tests of Building Construction and Materials. Invoked through firm
+document the External Standards Digest, current revision.
+
+• The CFD ME, QA Verification Standard — Mesh & Resolution rev 3.
+• The CFD ME, Validation QA Procedure & Acceptance Criterion rev 2.
+• The CFD ME, External Standards Digest , current revision.
+• Cetegen, B. M., and Ahmed, T. A., Experiments on the periodic instability of buoyant plumes and pool fires,
+Combustion and Flame, source of the f = 1.5·D^(-1/2) correlation adopted in Section 4.
+Issued by:
+Marguerite Falk, PE Technical Director & Reviewing Engineer Arizona Professional Engineer #42798 The CFD
+Mechanical Engineer, LLC 4820 E River Rd, Suite 220, Tucson, AZ 85718
+Signed: M. Falk — 08/12/2025. Effective firm-wide 08/15/2025. Distribution: all engineering staff and contracted CFD
+personnel. Filed under /Firm/Standards/.
+
+Appendix A - Firm Reference Values (Sections 3.4 and 6)
+The firm concrete table, firm assembly library, and firm reference table for the fuel and flame temperature range cited
+in Sections 3.4 and 6 are reproduced below. Solid-region properties are held constant over the design range absent
+case-specific data.
+- Printed siliceous-aggregate concrete (outer/inner leaf): k = 1.4 W/(m*K), rho = 2200 kg/m3, cp = 900 J/(kg*K).
+- Galvanized steel ties: k = 45 W/(m*K), rho = 7850 kg/m3, cp = 490 J/(kg*K).
+Cavity emissivities (Section 6), grey diffuse:
+- Concrete surfaces: 0.90 (matches the emissivity used in project reports).
+- Galvanized steel tie surfaces: 0.25.
+Radiation banding (Section 3.4, fvDOM):
+- 4 angular directions (S4-equivalent quadrature).
+- 2 wavelength bands, split at 2.5 micrometers, sized to the design fuel/flame temperature range of 1200-1700 K.
+
+
