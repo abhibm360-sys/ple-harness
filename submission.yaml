@@ -23,7 +23,7 @@ env:
   WRITE_NUDGE_AT: "0.35"
   # ...and three dev tasks ended with no deliverable at all. After 6 tool calls without one, every result
   # says to write a first version; from the 11th call, bash and read_file are refused (3 times at most)
-  SKELETON_BY_CALLS: "6"
+  SKELETON_BY_CALLS: "10"
   SKELETON_REFUSALS: "3"
   # the task's own instruction file (task.md), once read, stays in the task statement: it says what to
   # deliver and where, and was being clipped and then compacted away
