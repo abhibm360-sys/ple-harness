@@ -37,7 +37,8 @@ without its own tools, bash and read_file are refused up to
 `SKELETON_REFUSALS` times, default 3) and `MAX_TASK_MIN` (a shorter time limit
 than the task's own, for test runs). With `PROMPT_CEILING` set, no request is
 sent over it: when compaction cannot get there, whole old turns are removed
-(`squeeze`). When the task statement names a .zip to deliver, the harness
+(`squeeze`). `PRELOAD_CHARS` (0: off) reads the task's input files (PDF, Word,
+Excel, text) into the system message before the first call. When the task statement names a .zip to deliver, the harness
 builds it in the task container as the run ends (`pack`; `PACK_ZIP=0` turns
 that off).
 """
@@ -46,6 +47,8 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import collections
+import io
 import json
 import os
 import posixpath
@@ -54,6 +57,8 @@ import sys
 import time
 import types
 from typing import Any
+from xml.etree import ElementTree
+import zipfile
 
 import openai
 import taskbridge
@@ -435,6 +440,175 @@ def bash_wrote_deliverable(args, instruction: str = "") -> bool:
 # away, the agent lost the instruction to pack its files (three dev tasks).
 PIN_TASK_FILE_CHARS = int(os.environ.get("PIN_TASK_FILE_CHARS", "0"))
 PIN_SUFFIXES = (".md", ".txt")
+
+
+# Preload (28 Dec): one model call is the scarce thing, reading a file is not. Before the first call the harness
+# reads the task's input files itself (PDF, Word, Excel, text) and puts their text into the system message, so the
+# model does not spend its calls on finding and opening them. PRELOAD_CHARS characters in all (0: off); when the
+# files hold more, short files stay whole and long ones are cut in the middle, with a note saying so.
+PRELOAD_CHARS = int(os.environ.get("PRELOAD_CHARS", "0"))
+PRELOAD_FILES = 400
+PRELOAD_FILE_BYTES = 9_000_000
+PRELOAD_TEXT = (
+    ".txt", ".md", ".csv", ".tsv", ".json", ".geojson", ".xml", ".html", ".htm", ".yaml", ".yml", ".toml", ".ini",
+    ".py", ".sh", ".log", ".inp", ".ifc", ".rst", ".eml", ".idf", ".dat",
+)
+PRELOAD_HEAD = """
+
+The harness has already read the task's input files for you. Their text is below, file by file (tables as rows with \
+| between cells; a spreadsheet cell that holds a formula shows its value, then the formula in braces). Do not list \
+folders or open these files again unless a cut is marked and you need the missing part. {cuts}
+
+You have few turns, and each may hold several tool calls: call several tools in one reply whenever they do not \
+depend on each other. A good course: (1) plan, then compute what the deliverables need with one script; (2) write \
+every deliverable, all of them in one reply; (3) check them against the inputs with one script; (4) correct what is \
+wrong. Quote numbers and identifiers exactly as the files give them, name the source file, and say so where two \
+files disagree.
+
+=== INPUT FILES ===
+"""
+
+
+def docx_text(data: bytes) -> str:
+  """The text of a Word file: paragraphs and tables in order, then headers and footers."""
+  out = []
+  with zipfile.ZipFile(io.BytesIO(data)) as z:
+    names = z.namelist()
+    parts = ["word/document.xml"] + sorted(n for n in names if re.match(r"word/(header|footer|footnotes|comments)\d*\.xml$", n))
+    for part in parts:
+      if part not in names:
+        continue
+      root = ElementTree.fromstring(z.read(part))
+      w = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+
+      def text(node):
+        return "".join(
+            (t.text or "") if t.tag == w + "t" else "\t" if t.tag == w + "tab" else "\n" if t.tag == w + "br" else ""
+            for t in node.iter()
+        )
+
+      def walk(node, inside=False):
+        for child in node:
+          if child.tag == w + "tbl":
+            for row in child.iter(w + "tr"):
+              out.append(" | ".join(" ".join(text(p) for p in cell.iter(w + "p")).strip() for cell in row.iter(w + "tc")))
+          elif child.tag == w + "p":
+            line = text(child)
+            if line.strip():
+              out.append(line)
+          else:
+            walk(child)
+
+      if part != "word/document.xml":
+        out.append(f"[{posixpath.basename(part)[:-4]}]")
+      walk(root)
+  return "\n".join(out)
+
+
+def xlsx_text(data: bytes, limit: int = 400_000) -> str:
+  """The cells of a workbook, sheet by sheet: values, with the formula in braces where there is one."""
+  import openpyxl  # pylint: disable=g-import-not-at-top
+
+  values = openpyxl.load_workbook(io.BytesIO(data), data_only=True)
+  formulas = openpyxl.load_workbook(io.BytesIO(data))
+  out, size = [], 0
+  for sheet in values.worksheets:
+    twin = formulas[sheet.title]
+    out.append(f"[sheet {sheet.title}, {sheet.max_row} rows x {sheet.max_column} columns]")
+    for row in sheet.iter_rows():
+      cells = []
+      for cell in row:
+        raw = twin.cell(cell.row, cell.column).value
+        shown = "" if cell.value is None else str(cell.value)
+        if isinstance(raw, str) and raw.startswith("="):
+          shown = f"{shown} {{{raw}}}".strip()
+        cells.append(shown.replace("\n", " "))
+      while cells and not cells[-1]:
+        cells.pop()
+      if cells:
+        line = f"{row[0].row}: " + " | ".join(cells)
+        out.append(line)
+        size += len(line)
+        if size > limit:
+          out.append("[... more rows not shown]")
+          return "\n".join(out)
+  return "\n".join(out)
+
+
+def pdf_text(data: bytes) -> str:
+  """The text layer of a PDF, page by page."""
+  import pypdf  # pylint: disable=g-import-not-at-top
+
+  reader = pypdf.PdfReader(io.BytesIO(data))
+  out = []
+  for n, page in enumerate(reader.pages[:120], 1):
+    text = (page.extract_text() or "").strip()
+    out.append(f"[page {n}]\n{text}" if text else f"[page {n}: no text layer (a drawing or a scan)]")
+  return "\n".join(out)
+
+
+def dxf_text(data: bytes) -> str:
+  """The layers and the texts of a DXF drawing."""
+  lines = data.decode("utf-8", "replace").splitlines()
+  layers, texts, kind = collections.Counter(), [], ""
+  for code, value in zip(lines[0::2], lines[1::2]):
+    code, value = code.strip(), value.strip()
+    if code == "0":
+      kind = value
+    elif code == "8":
+      layers[value] += 1
+    elif code in ("1", "3") and kind in ("TEXT", "MTEXT", "ATTRIB", "DIMENSION") and value:
+      texts.append(value)
+  return (
+      "layers (entities): " + ", ".join(f"{k} ({n})" for k, n in layers.most_common(60)) + "\ntexts:\n" + "\n".join(texts[:3000])
+  )
+
+
+def file_text(path: str, data: bytes) -> str:
+  """The text of an input file, or a one-line note when it has none. Never raises."""
+  low = path.lower()
+  try:
+    if low.endswith(".pdf"):
+      return pdf_text(data)
+    if low.endswith((".docx", ".docm")):
+      return docx_text(data)
+    if low.endswith((".xlsx", ".xlsm")):
+      return xlsx_text(data)
+    if low.endswith(".dxf"):
+      return dxf_text(data)
+    if low.endswith(".zip"):
+      with zipfile.ZipFile(io.BytesIO(data)) as z:
+        return "archive holding:\n" + "\n".join(z.namelist()[:200])
+    if low.endswith(PRELOAD_TEXT) or b"\0" not in data[:4096]:
+      return data.decode("utf-8", "replace")
+  except Exception as exc:  # pylint: disable=broad-except
+    return f"(could not be read as text: {type(exc).__name__})"
+  return "(a binary file; not shown)"
+
+
+def share(sizes: list[int], room: int) -> list[int]:
+  """Splits `room` characters over files: short ones whole, the rest equally."""
+  give, left, todo = [0] * len(sizes), room, sorted(range(len(sizes)), key=lambda i: sizes[i])
+  for n, i in enumerate(todo):
+    give[i] = min(sizes[i], left // (len(todo) - n))
+    left -= give[i]
+  return give
+
+
+def reading_pack(files: list[tuple[str, str]], room: int) -> tuple[str, int]:
+  """Joins the files' texts within `room` characters. Returns the text and how many files were cut."""
+  gives = share([len(t) for _, t in files], max(0, room - 90 * len(files)))
+  out, cut = [], 0
+  for (path, text), give in zip(files, gives):
+    if give < len(text):
+      cut += 1
+      head = give * 2 // 3
+      text = (
+          text[:head] + f"\n[... {len(text) - give} characters of this file are cut here; read them with bash if you need them ...]\n"
+          + text[len(text) - (give - head):]
+      )
+    out.append(f"--- FILE {path}\n{text.strip()}\n")
+  return "\n".join(out), cut
 
 
 # When the model stops with an answer but no deliverable was ever written (on
@@ -1230,6 +1404,7 @@ class Agent:
     self.pinned: dict[str, int] = {}
     # the task's own folder under the workdir, and a short listing of it
     self.root, self.tree = session.workdir, ""
+    self.pack_text = ""  # the text of the input files (PRELOAD_CHARS)
     # container paths of the deliverables written with write_file/edit_file
     self.written: list[str] = []
     # answers sent back over unfinished deliverables, and the last state seen
@@ -1277,6 +1452,7 @@ class Agent:
     )
     self.mcp_text = mcp
     await self.find_root()
+    await self.preload()
     self.task_message = {"role": "user", "content": self.session.instruction}
     self.messages = [self.system_message(left=left), self.task_message]
     if STAGES and not self.mcp:
@@ -1313,6 +1489,37 @@ class Agent:
     except Exception:  # pylint: disable=broad-except
       pass
 
+  async def preload(self) -> None:
+    """Reads the task's input files into the system message (PRELOAD_CHARS). Never raises."""
+    if not PRELOAD_CHARS:
+      return
+    try:
+      r = await self.session.exec(
+          f"cd '{self.root}' && find . -type f -not -path '*/.*' -not -name '*.pyc' -printf '%s\\t%P\\n'"
+          f" | sort -k2 | head -n {PRELOAD_FILES}", 60
+      )
+      files, skipped = [], 0
+      for line in (r.get("output") or "").splitlines():
+        size, _, name = line.partition("\t")
+        if not name or not size.isdigit():
+          continue
+        if not 0 < int(size) <= PRELOAD_FILE_BYTES or name.lower().endswith((".png", ".jpg", ".jpeg", ".gif", ".tif", ".tiff", ".mp4", ".bin")):
+          files.append((name, f"({size} bytes, not shown)"))
+          skipped += 1
+          continue
+        data = await self.session.read_file(posixpath.join(self.root, name))
+        files.append((name, await asyncio.to_thread(file_text, name, data)))
+      if not files:
+        return
+      text, cut = reading_pack(files, PRELOAD_CHARS)
+      note = f"{cut} long file(s) are cut in the middle, where marked." if cut else "No file is cut."
+      self.pack_text = PRELOAD_HEAD.replace("{cuts}", note) + text
+      await self.session.log(
+          f"preload: {len(files)} files, {len(self.pack_text)} characters, {cut} cut, {skipped} not shown"
+      )
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.session.log(f"preload failed ({type(exc).__name__}: {str(exc)[:200]})")
+
   def system_message(
       self, brief: str = "", left: float | None = None
   ) -> dict[str, Any]:
@@ -1324,6 +1531,7 @@ class Agent:
         mcp=self.mcp_text,
         minutes=int(left / 60) if left else "unlimited",
     )
+    content += self.pack_text
     if brief:
       content += brief
       if self.tree:
