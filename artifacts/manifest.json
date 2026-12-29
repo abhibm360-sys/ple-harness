@@ -1,7 +1,7 @@
 {
   "format": 1,
   "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
-  "created": "2026-12-29T11:29:29Z",
+  "created": "2026-12-29T15:11:54Z",
   "harness": {
     "name": "plumbline",
     "model_api": "google-cloud/gemma-4-26b",
@@ -113,12 +113,12 @@
       "skipped": []
     },
     "solar-witness-test-package": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "run": "solar-witness-test-package",
       "trial": "solar-witness-test-package__yHoqDQm",
       "ended": "ok",
       "reward": 0.0,
       "tree": "80960f323d60d3b4ad69e4a9d68a24b247ba378ea15621d3f23679d047f518f3",
-      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "files": {
         "app/tools/.apps_data/mysql/database_dump.sql": "3e8a7c3735030ebd419484d07f5a2f205914f53a",
         "app/tools/.apps_data/nextcloud_browser/database_dump.sql": "a80f1a55cd063de92f017f84af1449a4a2b9d219",
@@ -338,6 +338,18 @@
         "app/tools/.apps_data/wiki_js/config.yml": "d96a9102e101f31a33ddd6c91f3619a6aead45ce",
         "app/tools/.apps_data/wiki_js/wiki_dump.sql": "e5f8ab3ab566a922ce77aba76d58c136c7767e22"
       },
+      "final_message": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+      "deleted": [],
+      "skipped": []
+    },
+    "fire-solve-convergence": {
+      "run": "fire-solve-convergence",
+      "trial": "fire-solve-convergence__CArqY2Y",
+      "ended": "ok",
+      "reward": 0.0,
+      "tree": "80960f323d60d3b4ad69e4a9d68a24b247ba378ea15621d3f23679d047f518f3",
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {},
       "final_message": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
       "deleted": [],
       "skipped": []
