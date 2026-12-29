@@ -1,7 +1,7 @@
 {
   "format": 1,
   "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
-  "created": "2026-12-29T15:11:54Z",
+  "created": "2026-12-29T18:48:46Z",
   "harness": {
     "name": "plumbline",
     "model_api": "google-cloud/gemma-4-26b",
@@ -343,13 +343,30 @@
       "skipped": []
     },
     "fire-solve-convergence": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "run": "fire-solve-convergence",
       "trial": "fire-solve-convergence__CArqY2Y",
       "ended": "ok",
       "reward": 0.0,
       "tree": "80960f323d60d3b4ad69e4a9d68a24b247ba378ea15621d3f23679d047f518f3",
-      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "files": {},
+      "final_message": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+      "deleted": [],
+      "skipped": []
+    },
+    "les-mesh-resolution": {
+      "run": "les-mesh-resolution",
+      "trial": "les-mesh-resolution__btTdPou",
+      "ended": "ok",
+      "reward": 0.0,
+      "tree": "80960f323d60d3b4ad69e4a9d68a24b247ba378ea15621d3f23679d047f518f3",
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {
+        "filesystem/print_tables.py": "ea852538cbda1650839e7a45035b08e1a7cc7ff1",
+        "filesystem/search_all.py": "76674f06a075bef8d10a1060113515ef97748dc2",
+        "filesystem/search_doc.py": "6e890e486f5e9bec8da77799695c70d8ddd98ae3",
+        "filesystem/search_docx_v2.py": "6e2ce3138d60fbf935f9cf7006a232efa7e98769"
+      },
       "final_message": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
       "deleted": [],
       "skipped": []
