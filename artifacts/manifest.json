@@ -1,7 +1,7 @@
 {
   "format": 1,
   "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
-  "created": "2026-12-30T02:02:37Z",
+  "created": "2026-12-30T05:38:18Z",
   "harness": {
     "name": "plumbline",
     "model_api": "google-cloud/gemma-4-26b",
@@ -384,16 +384,28 @@
       "skipped": []
     },
     "shoring-design-verification": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "run": "shoring-design-verification",
       "trial": "shoring-design-verification__asfyqqF",
       "ended": "ok",
       "reward": 0.0,
       "tree": "80960f323d60d3b4ad69e4a9d68a24b247ba378ea15621d3f23679d047f518f3",
-      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "files": {
         "filesystem/Kesterline_text.txt": "879a42d4ee1a73425e4b64a84d26493f68ecdaea"
       },
       "final_message": "ae03d7896326d67bf77a81381ad4483a1cdf1388",
+      "deleted": [],
+      "skipped": []
+    },
+    "emergency-spillway-check": {
+      "run": "emergency-spillway-check",
+      "trial": "emergency-spillway-check__Hqyc7jH",
+      "ended": "ok",
+      "reward": 0.0,
+      "tree": "80960f323d60d3b4ad69e4a9d68a24b247ba378ea15621d3f23679d047f518f3",
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {},
+      "final_message": "dc181c90b949f8612ebc829c71687c5ec489970e",
       "deleted": [],
       "skipped": []
     }
