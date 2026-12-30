@@ -1,7 +1,7 @@
 {
   "format": 1,
   "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
-  "created": "2026-12-30T17:37:42Z",
+  "created": "2026-12-30T21:03:02Z",
   "harness": {
     "name": "plumbline",
     "model_api": "google-cloud/gemma-4-26b",
@@ -643,12 +643,12 @@
       "skipped": []
     },
     "backfeed-energization-reply": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "run": "backfeed-energization-reply",
       "trial": "backfeed-energization-reply__aX79cRh",
       "ended": "ok",
       "reward": 0.0,
       "tree": "80960f323d60d3b4ad69e4a9d68a24b247ba378ea15621d3f23679d047f518f3",
-      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "files": {
         "app/output/.helpers_cache/db_diff.log": "33acef57bb0822cd6b132a0efb19cd0a025990c6",
         "app/output/.helpers_cache/db_diff.txt": "0cd84be88c93cde87aedee2de2c3fa5af574c354",
@@ -755,6 +755,20 @@
         "app/tools/.apps_data/wiki_js/wiki_dump.sql": "7f80fec79ae3bb68aabffad93923464adeaad63f"
       },
       "final_message": "8a7ad8cc2111c7300546fafdd067c8717b39f264",
+      "deleted": [],
+      "skipped": []
+    },
+    "eor-review-corrections": {
+      "run": "eor-review-corrections",
+      "trial": "eor-review-corrections__S8uhLGG",
+      "ended": "ok",
+      "reward": 0.0,
+      "tree": "80960f323d60d3b4ad69e4a9d68a24b247ba378ea15621d3f23679d047f518f3",
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {
+        "filesystem/dc_structural__eor_revision__blind/output/submission.zip": "31691c87073809e87f747542f623c85971e2b7a5"
+      },
+      "final_message": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
       "deleted": [],
       "skipped": []
     }
