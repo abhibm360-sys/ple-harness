@@ -1,7 +1,7 @@
 {
   "format": 1,
   "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
-  "created": "2026-12-31T10:25:25Z",
+  "created": "2026-12-31T13:48:44Z",
   "harness": {
     "name": "plumbline",
     "model_api": "google-cloud/gemma-4-26b",
@@ -813,16 +813,30 @@
       "skipped": []
     },
     "data-hall-mep-routing-offset": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "run": "data-hall-mep-routing-offset",
       "trial": "data-hall-mep-routing-offset__jYiGnP7",
       "ended": "ok",
       "reward": 0.0,
       "tree": "80960f323d60d3b4ad69e4a9d68a24b247ba378ea15621d3f23679d047f518f3",
-      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "files": {
         "app/files/dc_model__hall_seed005_d100__mep_routing/output/solution.py": "0ab63144fc77bd97a2089608f068cefc2dd7f608"
       },
       "final_message": "e0a01ff7cc427ace4aedcfe4cefbdfccae856d3d",
+      "deleted": [],
+      "skipped": []
+    },
+    "data-center-site-model": {
+      "run": "data-center-site-model",
+      "trial": "data-center-site-model__Ar493jX",
+      "ended": "ok",
+      "reward": 0.0,
+      "tree": "80960f323d60d3b4ad69e4a9d68a24b247ba378ea15621d3f23679d047f518f3",
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {
+        "app/files/frontier__DCBim__p6_002/submission/model.ifc": "854a1d1c77d4568314baa5713979fe292f98cbae"
+      },
+      "final_message": "8e0fcb0e64eb808f02b05afc9f9af00cc6acfc1d",
       "deleted": [],
       "skipped": []
     }
