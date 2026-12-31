@@ -1,7 +1,7 @@
 {
   "format": 1,
   "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
-  "created": "2026-12-31T13:48:44Z",
+  "created": "2026-12-31T17:11:16Z",
   "harness": {
     "name": "plumbline",
     "model_api": "google-cloud/gemma-4-26b",
@@ -827,16 +827,30 @@
       "skipped": []
     },
     "data-center-site-model": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "run": "data-center-site-model",
       "trial": "data-center-site-model__Ar493jX",
       "ended": "ok",
       "reward": 0.0,
       "tree": "80960f323d60d3b4ad69e4a9d68a24b247ba378ea15621d3f23679d047f518f3",
-      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "files": {
         "app/files/frontier__DCBim__p6_002/submission/model.ifc": "854a1d1c77d4568314baa5713979fe292f98cbae"
       },
       "final_message": "8e0fcb0e64eb808f02b05afc9f9af00cc6acfc1d",
+      "deleted": [],
+      "skipped": []
+    },
+    "frame-extension-method": {
+      "run": "frame-extension-method",
+      "trial": "frame-extension-method__VZuU6RB",
+      "ended": "ok",
+      "reward": 0.0,
+      "tree": "80960f323d60d3b4ad69e4a9d68a24b247ba378ea15621d3f23679d047f518f3",
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {
+        "filesystem/field_eng__constructability_4d__blind/output/submission.zip": "0dd61d9510138c8de5c84ca6de111d9c38c7f34f"
+      },
+      "final_message": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
       "deleted": [],
       "skipped": []
     }
