@@ -1,7 +1,7 @@
 {
   "format": 1,
   "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
-  "created": "2026-12-30T21:03:02Z",
+  "created": "2026-12-31T00:24:18Z",
   "harness": {
     "name": "plumbline",
     "model_api": "google-cloud/gemma-4-26b",
@@ -759,16 +759,30 @@
       "skipped": []
     },
     "eor-review-corrections": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "run": "eor-review-corrections",
       "trial": "eor-review-corrections__S8uhLGG",
       "ended": "ok",
       "reward": 0.0,
       "tree": "80960f323d60d3b4ad69e4a9d68a24b247ba378ea15621d3f23679d047f518f3",
-      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "files": {
         "filesystem/dc_structural__eor_revision__blind/output/submission.zip": "31691c87073809e87f747542f623c85971e2b7a5"
       },
       "final_message": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+      "deleted": [],
+      "skipped": []
+    },
+    "foundation-strategy": {
+      "run": "foundation-strategy",
+      "trial": "foundation-strategy__GrB6Eo6",
+      "ended": "ok",
+      "reward": 0.0,
+      "tree": "80960f323d60d3b4ad69e4a9d68a24b247ba378ea15621d3f23679d047f518f3",
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {
+        "filesystem/dc_structural__foundation_strategy__blind/output/submission.zip": "ad1f520590e238adaeda96de6b17f6fe010556a0"
+      },
+      "final_message": "1ce8aa13d652919493e6f66e6c5af6d8629737e4",
       "deleted": [],
       "skipped": []
     }
