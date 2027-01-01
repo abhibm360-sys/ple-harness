@@ -1,7 +1,7 @@
 {
   "format": 1,
   "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
-  "created": "2027-01-01T16:53:25Z",
+  "created": "2027-01-01T20:15:08Z",
   "harness": {
     "name": "plumbline",
     "model_api": "google-cloud/gemma-4-26b",
@@ -927,16 +927,30 @@
       "skipped": []
     },
     "seismic-diaphragm-shear": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "run": "seismic-diaphragm-shear",
       "trial": "seismic-diaphragm-shear__bDxGkFg",
       "ended": "ok",
       "reward": 0.0,
       "tree": "80960f323d60d3b4ad69e4a9d68a24b247ba378ea15621d3f23679d047f518f3",
-      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "files": {
         "filesystem/final_batch4__structural_task6_seismic_diaphragm_shear__blind/output/submission.zip": "68cae2c074837dce0a26a6db4ffd4c17669d7c81"
       },
       "final_message": "1e8d5cf2723c867a90990674c6a1e3b37f2edc54",
+      "deleted": [],
+      "skipped": []
+    },
+    "roof-deck-design": {
+      "run": "roof-deck-design",
+      "trial": "roof-deck-design__Eo3Eq2f",
+      "ended": "ok",
+      "reward": 0.014286,
+      "tree": "80960f323d60d3b4ad69e4a9d68a24b247ba378ea15621d3f23679d047f518f3",
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {
+        "filesystem/final_batch4__structural_task7_roof_deck_design__blind/output/submission.zip": "fc26bafb6d1f2f3fa71c2af30866903b4629668c"
+      },
+      "final_message": "a920dc0a9ff2a7a3499f1fb7512651bb88048f0a",
       "deleted": [],
       "skipped": []
     }
