@@ -1,0 +1,7 @@
+MODE=eval
+MODEL_API=gemini/gemini-3.1-flash-lite
+TASKS=footing-settlement-verification,solar-supplemental-review,cooling-water-flush-plan,wind-diaphragm-shear
+TRIALS=1
+PARALLEL=1
+MAX_TASK_MIN=70
+EXPORT=0
