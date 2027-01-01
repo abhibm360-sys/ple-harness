@@ -1,6 +1,6 @@
 MODE=eval
 MODEL_API=google-cloud/gemma-4-26b
-TASKS=wind-diaphragm-shear
+TASKS=fire-test-validation-memo,landscape-sheet-revision,engineers-estimate-check,footing-settlement-verification,solar-supplemental-review,solar-witness-test-package,fire-solve-convergence,les-mesh-resolution,fill-compaction-acceptance,shoring-design-verification,emergency-spillway-check,pre-application-capacity-response,permission-to-operate-memo,backfeed-energization-reply,eor-review-corrections,foundation-strategy,lv-cable-sizing,data-hall-mep-routing,data-hall-mep-routing-offset,data-center-site-model,frame-extension-method,mv-conveyance-study,data-hall-device-takeoff,division-26-specifications,heat-rejection-life-cycle-cost,cooling-water-flush-plan,wind-diaphragm-shear,seismic-diaphragm-shear,roof-deck-design
 TRIALS=1
 PARALLEL=1
 MAX_TASK_MIN=0
