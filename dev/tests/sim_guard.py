@@ -7,7 +7,7 @@ os.environ.update(MODEL_NAME="gemma-4-26b", SKELETON_BY_CALLS="6", SKELETON_REFU
                   WRITE_NUDGE_AT="0.35", COMPACT_AT_TOKENS="1000000", OUTAGE_WAIT="300", RETRY_WAITS="1,1", PIN_TASK_FILE_CHARS="12000",
                   TOOL_RESULT_CHARS="5000", PROMPT_CEILING="10000", NOTES_MIN_TURNS="6", KEEP_RECENT_RESULTS="3")
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
-import serve
+import harness as serve
 
 TASK = "You are working in `/fs/t1`. Read `task.md` there first. " + "Requirement text. " * 150
 

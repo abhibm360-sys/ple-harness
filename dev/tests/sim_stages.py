@@ -8,7 +8,7 @@ os.environ.update(MODEL_NAME="gemma-4-26b", SKELETON_BY_CALLS="6", SKELETON_REFU
                   TOOL_RESULT_CHARS="5000", PROMPT_CEILING="0", LEDGER_PUSHES="6", STAGES="1", SURVEY_CALLS="4",
                   SURVEY_SHARE="0.15", STAGE_MIN_SEC="480", FACTS_CHARS="400")
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
-import serve
+import harness as serve
 
 def reply(calls=None, text=""):
     r = serve.Reply(); r.text, r.finish = text, "tool_calls" if calls else "stop"

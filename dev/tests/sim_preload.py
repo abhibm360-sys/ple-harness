@@ -2,7 +2,7 @@
 import asyncio, io, os, sys, tempfile, zipfile
 os.environ.update(MODEL_NAME="gemini-3.8-flash", PRELOAD_CHARS="20000", STAGES="0")
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
-import serve, openpyxl, subprocess
+import harness as serve, openpyxl, subprocess
 class Sess:
     def __init__(s, root): s.instruction, s.workdir, s.limits, s.mcp_servers, s.logs = f"You are working in {root}. Write output/memo.md.", root, {}, [], []
     def time_left(s): return 9000.0

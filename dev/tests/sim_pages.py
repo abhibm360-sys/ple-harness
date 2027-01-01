@@ -3,7 +3,7 @@ model read the same 11.5 KB file five times and got the same clipped text each t
 import asyncio, os, sys, tempfile
 os.environ.update(MODEL_NAME="gemma-4-26b", TOOL_RESULT_CHARS="5000", READ_PAGES="1", PIN_TASK_FILE_CHARS="0")
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
-import serve
+import harness as serve
 class Sess:
     def __init__(s, root): s.instruction, s.workdir, s.limits, s.mcp_servers, s.logs = f"Work in {root}.", root, {}, [], []
     def time_left(s): return 9000.0

@@ -2,7 +2,7 @@
 import asyncio, os, sys, tempfile, types, subprocess
 os.environ.update(MODEL_NAME="gemini-3.8-flash", TURN_BUDGET="6", STAGES="0", PACK_ZIP="0")
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
-import serve
+import harness as serve
 class Sess:
     def __init__(s, root): s.instruction, s.workdir, s.limits, s.mcp_servers, s.logs, s.final_message, s.deadline = f"You are working in {root}. Write memo.md.", root, {}, [], [], "", None
     def time_left(s): return 9000.0

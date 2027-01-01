@@ -3,7 +3,7 @@ import asyncio, os, sys, types
 os.environ.update(MODEL_NAME="gemma-4-26b", SKELETON_BY_CALLS="6", SKELETON_REFUSALS="3",
                   WRITE_NUDGE_AT="0.35", COMPACT_AT_TOKENS="1000000")
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
-import serve
+import harness as serve
 
 INSTR = ("Design the roof deck. Write your report to /app/files/task_1/submission/report.md "
          "and the calc sheet to /app/files/task_1/submission/calcs.xlsx. Inputs are in /app/files/task_1/inputs/criteria.pdf.")
