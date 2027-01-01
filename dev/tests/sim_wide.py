@@ -81,21 +81,49 @@ async def main():
         check(f"{f}: {note.get(f)}", want in (note.get(f) or ""))
     put("solution.py", "def solve():\n    return 42\n"); st = await ag.ledger(); note2 = {f["name"]: f["note"] for f in st["files"]}
     check(f"good files stay without a remark {[note2[f] for f in ('good.xlsx', 'plan.csv')]}", note2["good.xlsx"] == "" and note2["plan.csv"].startswith("") and note2["good.xlsx"] == note2["plan.csv"] == "")
+    # ---- names, letter by letter
+    import glob, shutil
+    def place():
+        r = tempfile.mkdtemp(prefix="wide-", dir="/opt")
+        for n in ("Old_Screening_Memo_v1.docx", "load.xlsx"): open(f"{r}/{n}", "w").write("x")
+        return r
+    def call(c): return reply([("bash", {"command": c})])
+    def made(r, n): return f"sleep 0.02; python3 -c \"import zipfile; z = zipfile.ZipFile('{r}/{n}', 'w'); z.writestr('word/document.xml', '<a>text</a>'); z.close()\""
+    memo = "Review Old_Screening_Memo_v1.docx against load.xlsx. Return a Word document named {r}/Kelso_Commons_Screen_Memo.docx."
+    serve.REVIEWS = 0; root = place()
+    ag, out, seen = await run(Real(root, memo.format(r=root)), [call(made(root, "Kelso_Commons_Screening_Memo.docx")), reply(text="Delivered the memo."), call(f"mv {root}/Kelso_Commons_Screening_Memo.docx {root}/Kelso_Commons_Screen_Memo.docx"), reply(text="Renamed.")])
+    last = seen[2][1][-1]["content"] if len(seen) > 2 else ""
+    check(f"a file named one word wrong is found by the harness and sent back ({ag.named})", out == "Renamed." and "`Kelso_Commons_Screen_Memo.docx` (the nearest file you made is `Kelso_Commons_Screening_Memo.docx`)" in last)
+    root = place(); ag, out, seen = await run(Real(root, "Compare Old_Screening_Memo_v1.docx with load.xlsx and tell me."), [call("true"), reply(text="Done.")])
+    check(f"files that were there at the start are inputs, not deliverables ({ag.named})", out == "Done." and ag.named == [])
+    root = place(); ag, out, seen = await run(Real(root, f"Put part_a.csv and part_b.csv into {root}/bundle_x.zip."), [call(f"sleep 0.02; cd /tmp && printf 'a,b\n1,2\n' > part_a.csv && printf 'a,b\n1,3\n' > part_b.csv && python3 -c \"import zipfile; z = zipfile.ZipFile('{root}/bundle_x.zip', 'w'); z.write('part_a.csv'); z.write('part_b.csv'); z.close()\""), reply(text="Packed.")])
+    check(f"a file inside the archive counts as delivered ({ag.named}, {ag.names_pushed})", ag.names_pushed == 0 and len(ag.named) == 2)
+    root = place(); ag, out, seen = await run(Real(root, "Return gone_file_q.docx."), [call("true"), reply(text="A."), reply(text="B."), reply(text="C.")])
+    check("after two reminders the harness lets go", out == "C." and ag.names_pushed == 2)
+    serve.REVIEWS = 1
+    for d in glob.glob("/opt/wide-*"): shutil.rmtree(d)
     # ---- the second engineer
     root, t, text = folder(); good = [("write_file", {"path": f"{t}/output/plan.csv", "content": "id,len\nA,1\nB,2\n"}), ("write_file", {"path": f"{t}/output/report.md", "content": "Report. Governing: rev C."}), ("write_file", {"path": f"{t}/output/solution.py", "content": "x = 1\n"})]
-    sess = Real(root, text); ag, out, seen = await run(sess, [reply(good), reply(text="Delivered three files."),
+    sess = Real(root, text); ag, out, seen = await run(sess, [reply(good), reply(text="Delivered three files."), reply(text="Own results: B is 3 (rev C)."),
         reply([("bash", {"command": "wc -l output/plan.csv"}), ("write_file", {"path": f"{t}/output/plan.csv", "content": "spoiled"}), ("write_file", {"path": "/tmp/ple_check.py", "content": "1"})]),
         reply(text="VERDICT: ACCEPT"), reply(text=TABLE + "length of B | rev C | 3 | 2 | NOT MET\nFINDINGS\n1. plan.csv: B is 3 by rev C.\nVERDICT: ACCEPT"), reply([("write_file", {"path": f"{t}/output/plan.csv", "content": "id,len\nA,1\nB,3\n"})]), reply(text="Corrected B.")])
-    rv = [q for q in seen if q[0]]; back = seen[5][1][-1]["content"] if len(seen) > 5 else ""
-    check(f"findings go back and the answer is the corrected one ({out!r}, {len(seen)} calls)", out == "Corrected B." and len(seen) == 7 and "B is 3 by rev C" in back)
-    check("a verdict without evidence is sent back to the checker, and a line NOT MET outweighs the word ACCEPT", "no check yet" in rv[2][1][-1]["content"])
-    check("the checker starts fresh: task, closing summary and file list, none of the work", len(rv) == 3 and len(rv[0][1]) == 2 and "Delivered three files." in rv[0][1][1]["content"] and "plan.csv (" in rv[0][1][1]["content"] and "checking engineer" in rv[0][1][0]["content"])
-    check("the checker cannot overwrite a deliverable with write_file, but may write to /tmp", "refused" in [m for m in rv[1][1] if m["role"] == "tool"][1]["content"] and "refused" not in [m for m in rv[1][1] if m["role"] == "tool"][2]["content"] and open(f"{t}/output/plan.csv").read().endswith("B,3\n"))
-    check("the engineer's own conversation is back after the check", any("Delivered three files." == (m.get("content") or "") for m in seen[5][1]) and not ag.reviewing)
+    rv = [q for q in seen if q[0]]; back = seen[6][1][-1]["content"] if len(seen) > 6 else ""
+    check(f"findings go back and the answer is the corrected one ({out!r}, {len(seen)} calls)", out == "Corrected B." and len(seen) == 8 and "B is 3 by rev C" in back)
+    check("a verdict without evidence is sent back to the checker, and a line NOT MET outweighs the word ACCEPT", "no check yet" in rv[3][1][-1]["content"])
+    first, second = json.dumps(rv[0][1]), rv[1][1][-1]["content"]
+    check("the checker calculates blind: task only, no summary, no file list, told which folder to leave shut", len(rv) == 4 and len(rv[0][1]) == 2 and "Delivered three files." not in first and "plan.csv (" not in first and f"{t}/output" in rv[0][1][1]["content"] and "checking engineer" in rv[0][1][0]["content"] and "senior engineer" not in first)
+    check("then it gets the summary and the files to compare with its own results", "Delivered three files." in second and "plan.csv (" in second and any("Own results" in (m.get("content") or "") for m in rv[1][1]))
+    check("the checker cannot overwrite a deliverable with write_file, but may write to /tmp", "refused" in [m for m in rv[2][1] if m["role"] == "tool"][1]["content"] and "refused" not in [m for m in rv[2][1] if m["role"] == "tool"][2]["content"] and open(f"{t}/output/plan.csv").read().endswith("B,3\n"))
+    check("the engineer's own conversation is back after the check", any("Delivered three files." == (m.get("content") or "") for m in seen[6][1]) and not ag.reviewing)
     root, t, text = folder(); good = [(a, {**b, "path": b["path"].replace(os.path.dirname(os.path.dirname(good[0][1]["path"])), t)}) for a, b in good]; sess = Real(root, text)
-    ag, out, seen = await run(sess, [reply(good), reply(text="Done."), reply(text=TABLE + "VERDICT: ACCEPT")])
-    check("an accepted work ends the run with the engineer's answer", out == "Done." and sess.final_message == "Done." and len(seen) == 3)
-    sess = Real(folder()[0], text, left=300.0); ag, out, seen = await run(sess, [reply(text="Short of time.")]); check("no check when the time is nearly over", out == "Short of time." and len(seen) == 1)
+    ag, out, seen = await run(sess, [reply(good), reply(text="Done."), reply(text="Own results: none differ."), reply(text=TABLE)])
+    check("an accepted work ends the run with the engineer's answer", out == "Done." and sess.final_message == "Done." and len(seen) == 4)
+    # ---- a turn budget is shared: 62% first version, 20% check, the rest corrections
+    serve.TURN_BUDGET = 20; step = lambda n: [reply([("bash", {"command": f"echo {k}"})]) for k in range(n)]
+    ag, out, seen = await run(Real(folder()[0], "Answer in one line."), step(11) + [reply(text="First version.")] + step(2) + [reply(text=TABLE + "x | y | 1 | 2 | NOT MET\n")] * 2 + [reply([("bash", {"command": "echo fixed"})]), reply(text="Corrected.")] + step(20))
+    check(f"a turn budget keeps turns for the check and the corrections ({out}, {ag.turns} turns, {len(seen)} calls)", out == "Corrected." and ag.reviews == 1 and ag.turns < 20 and any("x | y | 1 | 2 | NOT MET" in str(m.get("content")) for m in seen[-1][1]))
+    serve.TURN_BUDGET = 0
+    sess = Real(folder()[0], "Answer in one line.", left=300.0); ag, out, seen = await run(sess, [reply(text="Short of time.")]); check("no check when the time is nearly over", out == "Short of time." and len(seen) == 1)
     root, t, text = folder(); sess = Real(root, text); good = [(a, {**b, "path": f"{t}/output/" + b["path"].split("/")[-1]}) for a, b in good]
     async def boom(*a, **k): raise RuntimeError("gone")
     ag = serve.Agent(sess); ag.root = t; ag.total = 9000; ag.finish_margin = 180; ag.messages = [{"role": "system", "content": "s"}]; ag.complete = boom; r = await ag.review("x"); check("a checker that fails costs nothing", r is None and ag.messages == [{"role": "system", "content": "s"}] and not ag.reviewing)
