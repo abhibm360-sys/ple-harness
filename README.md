@@ -8,9 +8,11 @@ same idea: every deliverable gets checked against something independent before i
 
 ```
 submission.yaml   how the evaluator installs and starts the harness, and which sponsored model it calls
-serve.py          the harness: a WebSocket server driving the model through each task
+serve.py          the entry point the evaluator starts
+harness.py        the agent: tools, context control, ledger of the deliverables, second engineer
 taskbridge.py     the kit's serve-protocol implementation (from google-research/ple, Apache-2.0)
 requirements.txt  Python dependencies installed at build time
+dev/              free-tier model proxy, the small-context profile, simulated runs (python3 dev/tests/sim_*.py)
 artifacts/        outputs on the 29 public dev tasks, exported by the kit's eval/run.py
 .github/          dev-set evaluation workflows (GitHub Actions)
 ```
@@ -33,5 +35,5 @@ one dev task per job, with keys taken from repository secrets.
 
 ## License
 
-Apache-2.0. `taskbridge.py` and the starting point of `serve.py` are from the PLE competition kit,
+Apache-2.0. `taskbridge.py` and the starting point of `harness.py` are from the PLE competition kit,
 Copyright 2026 Google LLC, Apache-2.0.

@@ -2,3 +2,5 @@ openai==3.26.1
 websockets==15.0.1
 pypdf==6.17.0
 openpyxl==3.1.5
+pypdfium2==5.14.0
+pillow>=11,<14

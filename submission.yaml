@@ -1,60 +1,32 @@
 name: plumbline
-# The Google-sponsored model used for Stage 2 evaluation. Dev runs use the same model, served locally from a
-# free Google AI Studio key by dev/free_proxy.py (see README); the write-up documents this.
-model_api: google-cloud/gemma-4-26b
+model_api: google-cloud/claude-opus-5-5
 install: >-
   uv venv --python 3.12 /opt/harness/venv
   && uv pip install --python /opt/harness/venv/bin/python -r {src}/requirements.txt
 serve: /opt/harness/venv/bin/python {src}/serve.py
 env:
-  # A small-context configuration. The free tier allows Gemma 4 26B 16K input tokens a minute, and a
-  # request larger than that is refused every time, so every request stays near 10K: compact from 8K,
-  # never send more than 10K (estimated), keep tool output short, and write notes from a bounded
-  # transcript so the notes call fits too.
-  COMPACT_AT_TOKENS: "8000"
-  PROMPT_CEILING: "10000"
-  NOTES_INPUT_CHARS: "24000"
-  TOOL_RESULT_CHARS: "5000"
-  DIRECT_MCP_CHARS: "5000"
-  KEEP_RECENT_RESULTS: "3"
-  NOTES_MIN_TURNS: "6"
-  MAX_OUTPUT_TOKENS: "8000"
-  # a small model reads for hours without writing: after 35% of the time, remind it once
-  WRITE_NUDGE_AT: "0.35"
-  # ...and three dev tasks ended with no deliverable at all. After 6 tool calls without one, every result
-  # says to write a first version; from the 11th call, bash and read_file are refused (3 times at most)
-  SKELETON_BY_CALLS: "6"
-  SKELETON_REFUSALS: "3"
-  # the task's own instruction file (task.md), once read, stays in the task statement: it says what to
-  # deliver and where, and was being clipped and then compacted away
-  PIN_TASK_FILE_CHARS: "12000"
-  # the task's zip of deliverables (output/submission.zip on 12 dev tasks) is built by the harness when the
-  # run ends, from the output folder and whatever zip the model made; the model alone built it wrongly or not at all
+  # For a model with room to read. The profile for a small model on a thin free endpoint (10,000 tokens a request,
+  # one stage per file), with which the 29 dev tasks of 28 December to 1 January ran, is dev/submission-small-context.yaml.
+  METHOD: "engineer"
+  COMPACT_AT_TOKENS: "150000"
+  PROMPT_CEILING: "235000"
+  TOOL_RESULT_CHARS: "30000"
+  DIRECT_MCP_CHARS: "40000"
+  KEEP_RECENT_RESULTS: "12"
+  MAX_OUTPUT_TOKENS: "32000"
+  PIN_TASK_FILE_CHARS: "30000"
+  # pages of drawings and image files as pictures
+  VISION: "1"
+  # the harness opens the deliverables itself: missing, broken, gap marks, and (DEEP_LEDGER) hollow content
+  LEDGER_PUSHES: "3"
+  DEEP_LEDGER: "1"
+  KEEP_BEST: "1"
   PACK_ZIP: "1"
-  # the harness reads the deliverables itself: their state stands under the notes, and an answer given while
-  # files are missing, broken or full of TODO marks is sent back with the list (at most this many times)
-  LEDGER_PUSHES: "8"
-  # with 35% and again with 15% of the time left, an agent with unfinished files is told to stop reading and
-  # write them (25 Dec: 84 model calls, four of seven files written, the rest never)
-  LATE_AT: "0.35,0.15"
-  # stages (26 Dec): a short survey that records facts with note_fact, then one stage per named deliverable in a
-  # fresh context carrying the task statement and the facts, with a handover of facts after each stage; 17 tasks
-  # at 0.0 showed the small window being spent on re-reading the project instead of on one file at a time
-  STAGES: "1"
-  # 26 Dec evening: 35 model calls in 150 minutes, each stage spent on listing folders and never writing. Bash now
-  # runs in the task's own folder, the file tree stands in every stage brief, and in a file stage bash and read_file
-  # are refused after one call until the stage's file is written (three refusals at most)
-  STAGE_WRITE_BY: "1"
-  READ_PAGES: "1"
-  TREE_LINES: "40"
-  FACTS_CHARS: "4000"
-  SURVEY_CALLS: "10"
-  SURVEY_SHARE: "0.15"
-  STAGE_MIN_SEC: "480"
+  # a second engineer, who has not seen the work, checks the finished files against the sources
+  REVIEWS: "1"
+  # reminders for a model that reads and never writes
+  WRITE_NUDGE_AT: "0.4"
+  LATE_AT: "0.3,0.12"
   RETRY_WAITS: "10,30,60,120,240"
-  # free capacity fails for long stretches (503 "high demand"): when every retry has failed, wait five
-  # minutes and try again while the task has time, rather than end the task
   OUTAGE_WAIT: "300"
   LOG_LEVEL: "info"
-  # a task allows six hours, a GitHub-hosted job less: 200 minutes a task lets the free allowance reach all 29 dev tasks
-  MAX_TASK_MIN: "200"
