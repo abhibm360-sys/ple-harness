@@ -1,7 +1,7 @@
 {
   "format": 1,
   "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
-  "created": "2027-01-01T13:29:16Z",
+  "created": "2027-01-01T16:53:25Z",
   "harness": {
     "name": "plumbline",
     "model_api": "google-cloud/gemma-4-26b",
@@ -913,16 +913,30 @@
       "skipped": []
     },
     "wind-diaphragm-shear": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "run": "wind-diaphragm-shear",
       "trial": "wind-diaphragm-shear__SHyN3Xn",
       "ended": "ok",
       "reward": 0.0,
       "tree": "80960f323d60d3b4ad69e4a9d68a24b247ba378ea15621d3f23679d047f518f3",
-      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "files": {
         "filesystem/final_batch4__structural_task5_wind_diaphragm_shear__blind/output/submission.zip": "45bb688da5b0f38748221feb3dbdb4f8040e7f57"
       },
       "final_message": "6b7d05b47bfdb2a6484b0d9ef9f4fb9c1f0d4efd",
+      "deleted": [],
+      "skipped": []
+    },
+    "seismic-diaphragm-shear": {
+      "run": "seismic-diaphragm-shear",
+      "trial": "seismic-diaphragm-shear__bDxGkFg",
+      "ended": "ok",
+      "reward": 0.0,
+      "tree": "80960f323d60d3b4ad69e4a9d68a24b247ba378ea15621d3f23679d047f518f3",
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {
+        "filesystem/final_batch4__structural_task6_seismic_diaphragm_shear__blind/output/submission.zip": "68cae2c074837dce0a26a6db4ffd4c17669d7c81"
+      },
+      "final_message": "1e8d5cf2723c867a90990674c6a1e3b37f2edc54",
       "deleted": [],
       "skipped": []
     }
