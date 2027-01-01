@@ -49,6 +49,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import collections
+import difflib
 import io
 import json
 import os
@@ -347,6 +348,43 @@ NAMED_FILE = re.compile(
     r"|docx|pptx|pdf|dxf|ifc|xml|html|ya?ml|svg|png|geojson|inp|py))\b",
     re.I,
 )
+# the file's own name, also at the end of an absolute path
+BARE_FILE = re.compile(
+    r"(?<![\w.*<>{-])([\w+-][\w.+-]*\.(?:csv|tsv|json|md|txt|xlsx|docx|pptx|pdf|dxf|ifc|xml|html|ya?ml|svg|png|geojson"
+    r"|inp|py))\b",  # archives are packed by the harness itself
+    re.I,
+)
+# Runs in the task container. Prints one JSON line: which of the names exist as a
+# file, or inside an archive made since the start, and the files made since then.
+NAMES_SCRIPT = r"""
+import base64, json, os, sys, zipfile
+cfg = json.loads(base64.b64decode(sys.argv[1]).decode())
+try: start = os.stat('/tmp/.ple-start').st_mtime_ns
+except OSError: start = None
+skip = {'/proc', '/sys', '/dev', '/usr', '/tmp', '/var/tmp', '/root/.cache', '/nix'}
+have, fresh, steps = set(), [], 0
+def walk():
+  yield from os.walk('/')
+  for r in cfg['roots']:  # a task whose own folder lies under one of the places left out
+    if any(r == x or r.startswith(x + '/') for x in skip): yield from os.walk(r)
+for base, sub, files in walk():
+  steps += 1
+  if steps > 30000: break
+  sub[:] = [x for x in sub if os.path.join(base, x) not in skip and x not in ('node_modules', 'site-packages', '.git')]
+  for f in files:
+    have.add(f)
+    if start is None: continue
+    p = os.path.join(base, f)
+    try: new = os.stat(p).st_mtime_ns >= start
+    except OSError: continue
+    if not new: continue
+    fresh.append(f)
+    if f.lower().endswith('.zip'):
+      try: have.update(os.path.basename(n) for n in zipfile.ZipFile(p).namelist())
+      except Exception: pass
+there = [n for n in cfg['names'] if n in have or any(h.endswith(' ' + n) for h in have)]
+print(json.dumps({'there': there, 'fresh': sorted(set(fresh))[:400]}))
+"""
 # Runs in the task container. Prints one JSON line: the deliverables found (name,
 # size, gap marks, what is wrong with the format) and the named files not found.
 LEDGER_SCRIPT = r"""
@@ -826,33 +864,38 @@ LOOK_TOOL = {
 # times, each with at most REVIEW_SHARE of the time that is left.
 REVIEWS = int(os.environ.get("REVIEWS", "0"))
 REVIEW_SHARE = float(os.environ.get("REVIEW_SHARE", "0.3"))
-REVIEW_BRIEF = """
-
-You are the checking engineer now. Another engineer has worked on the task below and says it is finished. You have not \
-seen the work, and your name goes under it: take it as wrong until you have shown it right. Do not change any \
-deliverable or any record in the task's applications; your own scripts go to /tmp.
-1. From the task statement and the documents it points to, list every requirement: files, names, formats, fields, hard \
-limits, the objective to optimise, what has to be reported. Where two documents disagree, settle which one governs.
-2. Open each deliverable itself, not the summary. Recompute the governing numbers from the source documents with code of \
-your own.
-3. Test every hard requirement with code on the delivered file. If there is an objective (cost, weight, length, time), \
-try to find a better solution that still meets every requirement.
-4. Ask what a licensed reviewer would expect to read in this deliverable and does not find: the governing document and \
-revision, the conflict that was settled, the calculation with its inputs, the consequence, who has to act and by when.
-Then answer without calling a tool, in three parts:
-CHECKLIST: one line for each requirement you tested, at least six: requirement | source | your own value or finding | \
-value in the deliverable | MET, NOT MET or NOT SHOWN.
-FINDINGS: for every line that is not MET, the most costly first: the file, what is wrong or missing, the evidence and \
-what it should be. Only what you have checked yourself; no praise, no remarks on style.
-VERDICT: ACCEPT (only if every line is MET) or REVISE."""
+REVIEW_SYSTEM = """You are the checking engineer. Another engineer has worked on the task below and says it is finished. \
+Your name goes under it, so take the work as wrong until you have shown it right. Your tools act inside the task's Linux \
+container: bash (it starts in {workdir}), read_file, write_file{look}. There is no internet access.{mcp}
+Do not change any deliverable, any source file or any record in the task's applications; your own scripts and notes go to \
+/tmp. You have about {minutes} minutes."""
+# first the check calculation, made blind; only then does the checker get to see the work
+REVIEW_BLIND = (
+    "\n\n---\nStep 1 of 2, before you see the work. Do not open the hand-in folder(s) or files yet: {where}.\n"
+    "From the task statement and the source documents, settle which documents and revisions govern, and compute the"
+    " governing results yourself with code that reads the sources: the numbers, choices and conclusions on which the task"
+    " turns (at least the five that matter most). Then answer without calling a tool: a list of your own results, each with"
+    " its source, and the points where the sources disagree."
+)
+REVIEW_COMPARE = (
+    "Step 2 of 2. Now open the deliverables and compare.\nFiles found in the hand-in folder(s): {files}\nThe other"
+    " engineer's closing summary:\n{answer}\n\n"
+    "Where a number or a choice differs from yours, go back to the source and find out who is right. Test the hard"
+    " requirements and the required formats and fields with code on the delivered files. If there is an objective (cost,"
+    " weight, length, time), look for a better solution that still meets every requirement. Ask what a licensed reviewer"
+    " would expect to read and does not find: the governing document, the conflict that was settled, the calculation with"
+    " its inputs, the consequence, who has to act and by when.\n"
+    "Then answer without calling a tool, in three parts and nothing else:\n"
+    "CHECKLIST: one line for each requirement you tested, at least six: requirement | source | your own value | value in"
+    " the deliverable | MET, NOT MET or NOT SHOWN\n"
+    "FINDINGS: for every line that is not MET, the most costly first: the file, what is wrong or missing, the evidence and"
+    " what it should be\n"
+    "VERDICT: ACCEPT (only if every line is MET) or REVISE"
+)
 REVIEW_THIN = (
     "That is no check yet: there is no list of requirements with your own value beside the value in the deliverable. Open"
     " the sources and the deliverables, test them, and answer with CHECKLIST (at least six lines, each ending in MET, NOT"
-    " MET or NOT SHOWN), FINDINGS and VERDICT."
-)
-REVIEW_START = (
-    "\n\n---\nThe other engineer's closing summary:\n{answer}\n\nFiles found in the hand-in folder(s): {files}\n"
-    "Check the work now."
+    " MET or NOT SHOWN), FINDINGS and VERDICT, and nothing else."
 )
 REVIEW_BACK = (
     "A checking engineer who had not seen your work went through the deliverables and reports:\n\n{findings}\n\n"
@@ -990,7 +1033,8 @@ units, tables that disagree. Settle which document governs and say so in the del
 units, check magnitudes with a second rough method, and use the exact clause, factor and rounding the documents ask for.
 4. Meet every hard requirement first: one that is broken costs more than anything else can gain. Then improve the \
 objective: search the real choices with code until no better solution that meets all requirements is left.
-5. Write each deliverable exactly where, under the name, in the format and with the field names the task gives. Make \
+5. Write each deliverable exactly where, under the name, in the format and with the field names the task gives; copy \
+names letter by letter, they are compared that way. Make \
 office and binary formats with code, as real files of that format; where a workbook holds formulas, make sure the \
 computed values are saved with them.
 6. Save a first complete version by half of your time and improve it afterwards. A file that is missing scores nothing.
@@ -1709,8 +1753,12 @@ class Agent:
     # pictures asked for with look and not yet in the conversation; reviews
     # made, and whether one is under way; files that were there at the start
     self.pictures: list[tuple[str, str]] = []
-    self.reviews, self.reviewing = 0, 0  # reviewing: 1 and up while a check is under way
+    self.reviews, self.reviewing = 0, 0  # reviewing: 1 blind, 2 and up comparing
+    self.review_compare = ""
+    self.review_from = 0  # the turn at which the check began (TURN_BUDGET)
     self.stubs: dict[str, str] = {}
+    self.named: list[str] = []  # files the task names that did not exist at the start
+    self.names_pushed = 0
     if VISION:
       self.tools.append(LOOK_TOOL)
 
@@ -1832,6 +1880,15 @@ class Agent:
         content += FACTS_HEAD + self.facts_text()
     return {"role": "system", "content": content}
 
+  def turn_cap(self) -> int:
+    """The number of turns at which the present part of the work must end
+    (TURN_BUDGET): 62% for the first version, 20% for the check, then all."""
+    if self.reviewing:
+      return self.review_from + max(4, int(TURN_BUDGET * 0.2))
+    if self.reviews < REVIEWS:
+      return max(3, int(TURN_BUDGET * 0.62))
+    return TURN_BUDGET
+
   async def loop(self) -> str:
     """The tool-calling loop: until the answer is accepted, the stage is over,
     or time is up (then the final summary)."""
@@ -1842,7 +1899,19 @@ class Agent:
       if left is not None and left < self.finish_margin:
         self.ended = True
         return await self.finish("Time is almost up.")
-      if TURN_BUDGET and self.turns >= TURN_BUDGET - 1:
+      if TURN_BUDGET and self.turns >= self.turn_cap() - 1:
+        if self.reviews < REVIEWS and not self.reviewing:
+          # the engineer's share is used: the summary, then the check with the
+          # turns kept for it, then the corrections with the rest
+          text = await self.finish("The turns for the first version are used up.")
+          self.messages.append({"role": "assistant", "content": text or "(no summary)"})
+          push = await self.review(text)
+          self.reviews = max(self.reviews, REVIEWS)
+          if not push:
+            self.ended = True
+            return text
+          self.messages.append({"role": "user", "content": push})
+          continue
         # the last turn is the summary
         self.ended = True
         return await self.finish("Your turns are used up.")
@@ -1914,12 +1983,17 @@ class Agent:
           continue
         if visible(reply.text) or nudges >= 2:
           if self.reviewing:
-            # a verdict without evidence is no check (2 Jan: "VERDICT: ACCEPT" on a memo worth 0.21)
-            if self.checked_lines(text) < 4 and self.reviewing < 3:
+            # 1: the blind calculation is done, now show the work; 2 to 3: a
+            # verdict without evidence is no check (2 Jan: "VERDICT: ACCEPT"
+            # on a memo worth 0.21)
+            more = self.review_compare if self.reviewing == 1 else REVIEW_THIN
+            if self.reviewing == 1 or (self.checked_lines(text) < 4 and self.reviewing < 4):
+              if self.reviewing == 1:
+                await self.session.log(f"review {self.reviews}: own results: {text[:2500]}")
               self.reviewing += 1
-              self.messages.append({"role": "user", "content": REVIEW_THIN})
+              self.messages.append({"role": "user", "content": more})
               continue
-            return text or self.session.final_message
+            return text
           push = await (
               self.stage_unfinished() if self.stage else self.unfinished()
           )
@@ -2017,7 +2091,7 @@ class Agent:
       if left is not None:
         self.messages[-1]["content"] += f"\n[{int(left // 60)} minutes left]"
       if TURN_BUDGET:
-        turns = TURN_BUDGET - 1 - self.turns
+        turns = self.turn_cap() - 1 - self.turns
         self.messages[-1]["content"] += (
             f"\n[{turns} turn(s) left, each may hold several tool calls]"
             if turns > 2
@@ -2707,6 +2781,9 @@ class Agent:
         3 * self.finish_margin, (self.total or 0) * 0.1
     ):
       return None
+    wrong = await self.misnamed()
+    if wrong:
+      return wrong
     state = await self.ledger()
     bad, _ = self.ledger_lines(state) if state else ([], [])
     if not bad:
@@ -2867,10 +2944,65 @@ class Agent:
         and self.refused < SKELETON_REFUSALS
     )
 
+  async def names_now(self, names: list[str]) -> dict[str, Any]:
+    """Which of these file names exist, and what was made since the start."""
+    config = base64.b64encode(json.dumps({"names": names[:60], "roots": [self.root, self.session.workdir]}).encode()).decode()
+    script = f"python3 - '{config}' <<'PLE_NAMES_EOF'\n{NAMES_SCRIPT}\nPLE_NAMES_EOF"
+    result = await self.session.exec(script, 90)
+    lines = str(result.get("output", "")).strip().splitlines()
+    return json.loads(lines[-1])
+
+  async def misnamed(self) -> str | None:
+    """The message when files the task names exist under no such name (DEEP_LEDGER).
+
+    One wrong word in a file's name makes the whole work worth nothing, and
+    neither the engineer nor the checker sees it (2 Jan: "Screening_Memo" for
+    "Screen_Memo", certified as exact by both). Comparing strings is the
+    harness's job. Never raises.
+    """
+    if not DEEP_LEDGER or not self.named or self.names_pushed >= 2:
+      return None
+    try:
+      now = await self.names_now(self.named)
+      gone = [n for n in self.named if n not in now["there"]]
+      if not gone:
+        return None
+      fresh, near = [f for f in now["fresh"] if f not in self.named], {}
+      for name in gone:
+        close = difflib.get_close_matches(name, fresh, 1, 0.6)
+        if close:
+          near[name] = close[0]
+      if self.mcp and not near and len(gone) == len(self.named):
+        return None  # the work lives in an application, not in a file
+      said = [f"`{n}`" + (f" (the nearest file you made is `{near[n]}`)" if n in near else "") for n in gone[:10]]
+      self.names_pushed += 1
+      await self.session.log(f"names: sent back: {'; '.join(said)[:400]}")
+      return (
+          "Not finished. The task statement names these files, and no file of that name exists: "
+          + "; ".join(said)
+          + ". Names are compared letter by letter. Save each deliverable under exactly the name the task gives, in the"
+          " place it gives, check with ls, and then answer with your summary. If one of them is only mentioned and not"
+          " asked for, leave it and say so."
+      )
+    except Exception as exc:  # pylint: disable=broad-except
+      try:
+        await self.session.log(f"names: failed ({type(exc).__name__}: {exc})"[:300])
+      except Exception:  # pylint: disable=broad-except
+        pass
+      return None
+
   async def note_stubs(self) -> None:
     """Remembers the files that stand in an output folder before any work is done (DEEP_LEDGER). Never raises."""
     if not DEEP_LEDGER:
       return
+    try:
+      names = list(dict.fromkeys(BARE_FILE.findall(self.session.instruction)))
+      if names:
+        there = (await self.names_now(names))["there"]
+        self.named = [n for n in names if n not in there][:40]
+        await self.session.exec("touch /tmp/.ple-start", 20)
+    except Exception:  # pylint: disable=broad-except
+      self.named = []
     try:
       r = await self.session.exec(
           f"cd '{self.root}' && find . -type f -size -2000k"
@@ -2967,12 +3099,26 @@ class Agent:
     kept = (self.messages, self.prompt_tokens, self.pages, list(self.written), self.absent, self.ended)
     deadline, final = self.session.deadline, self.session.final_message
     self.reviewing, self.pages, self.absent, self.pictures = 1, {}, [], []
+    self.review_from = self.turns
     if left is not None:
       self.session.deadline = min(deadline, time.monotonic() + max(left * REVIEW_SHARE, 2 * self.finish_margin))
-    start = REVIEW_START.format(answer=clip(answer or "(none)", 6000), files=", ".join(files[:40]) or "(look for them)")
+    self.review_compare = REVIEW_COMPARE.format(
+        answer=clip(answer or "(none)", 6000), files=", ".join(files[:40]) or "(look for them)"
+    )
+    where = [d for d in (state or {}).get("dirs") or []] or sorted({posixpath.dirname(w) for w in self.written})
     self.messages = [
-        self.system_message(REVIEW_BRIEF),
-        {"role": "user", "content": self.session.instruction + start},
+        {
+            "role": "system",
+            "content": REVIEW_SYSTEM.format(
+                workdir=self.root, mcp=self.mcp_text, minutes=int((self.session.time_left() or 3600) / 60),
+                look=", and look (a PDF page or an image as a picture)" if VISION else "",
+            ),
+        },
+        {
+            "role": "user",
+            "content": self.session.instruction
+            + REVIEW_BLIND.format(where=", ".join(where[:8]) or "the files the task asks for"),
+        },
     ]
     await self.session.log(f"review {self.reviews}: started")
     try:
@@ -2986,7 +3132,7 @@ class Agent:
       self.reviewing, self.pictures = 0, []
     findings = findings or ""
     lines, bad = self.checked_lines(findings), len(re.findall(r"\bNOT (?:MET|SHOWN)\b", findings))
-    accept = re.search(r"VERDICT:\W*ACCEPT", findings, re.I) and not bad
+    accept = not bad and (lines > 3 or re.search(r"VERDICT:\W*ACCEPT", findings, re.I))
     await self.session.log(
         f"review {self.reviews}: {lines} lines, {bad} not met, {'accepted' if accept else 'sent back'}:"
         f" {findings[:3000]}"

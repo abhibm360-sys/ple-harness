@@ -23,8 +23,8 @@ env:
   DEEP_LEDGER: "1"
   KEEP_BEST: "1"
   PACK_ZIP: "1"
-  # a second engineer, who has not seen the work, checks the finished files against the sources
-  REVIEWS: "2"
+  # a second engineer, who has not seen the work, computes the governing results blind and then compares
+  REVIEWS: "1"
   # reminders for a model that reads and never writes
   WRITE_NUDGE_AT: "0.4"
   LATE_AT: "0.3,0.12"
