@@ -41,9 +41,17 @@ on:
         required: false
         default: "1"
       max_task_min:
-        description: "Minutes the harness may spend on a task in CI (the task allows 360; a job stops at 355)"
+        description: "Minutes the harness may spend on a task in CI (the task allows 360; a job stops at 355); 0: as committed"
         required: false
         default: "300"
+      export:
+        description: "1: run the entry exactly as committed and add its artifacts to export_branch"
+        required: false
+        default: "0"
+      export_branch:
+        description: "Branch that collects the artifacts (made from this commit when it does not exist)"
+        required: false
+        default: "dev-artifacts"
 
 # A push to a branch named eval/<anything> runs the request in .github/eval-request.txt (MODE, MODEL_API,
 # TASKS, TRIALS, PARALLEL, MAX_TASK_MIN), so runs can be started without the Actions UI. Runs queue: they share one quota.
@@ -61,6 +69,7 @@ env:
   TRIALS: ${{ inputs.trials || '1' }}
   PARALLEL: ${{ inputs.parallel || '1' }}
   MAX_TASK_MIN: ${{ inputs.max_task_min || '300' }}
+  EXPORT_BRANCH: ${{ inputs.export_branch || 'dev-artifacts' }}
 
 jobs:
   plan:
@@ -80,7 +89,7 @@ jobs:
         id: mk
         run: |
           set -euo pipefail
-          EXPORT=0
+          EXPORT='${{ inputs.export || '0' }}'
           TASKS='${{ inputs.tasks }}'
           if [ -f .github/eval-request.txt ] && [[ "$GITHUB_REF" == refs/heads/eval/* ]]; then
             set -a; . .github/eval-request.txt; set +a
@@ -175,7 +184,7 @@ jobs:
         working-directory: ple-harness
         run: |
           git diff --quiet "$GITHUB_SHA" -- . || { echo "::error::a final run must use the committed entry unchanged (same MODEL_API, MAX_TASK_MIN=0)"; exit 1; }
-          if git fetch -q origin dev-artifacts; then git checkout -q FETCH_HEAD -- artifacts && git reset -q; fi
+          if git fetch -q origin "$EXPORT_BRANCH"; then git checkout -q FETCH_HEAD -- artifacts && git reset -q; fi
           ls artifacts 2>/dev/null || echo "none yet"
 
       - name: Start the free-tier model proxy (google-cloud names served from the AI Studio key)
@@ -306,9 +315,18 @@ jobs:
         run: |
           [ -f artifacts/manifest.json ] || { echo "::error::no artifacts exported"; exit 1; }
           git config user.name "ple-harness ci"; git config user.email "ci@users.noreply.github.com"
-          if git fetch -q origin dev-artifacts; then git worktree add -q --detach /tmp/da FETCH_HEAD; else git worktree add -q --detach /tmp/da "$GITHUB_SHA"; fi
-          rsync -a --delete artifacts/ /tmp/da/artifacts/
-          cd /tmp/da && git add -f artifacts && git commit -qm "dev artifacts: ${{ matrix.task }}" && git push -q origin HEAD:refs/heads/dev-artifacts
+          # jobs may run side by side: take the newest state of the branch, add this task's folder, rebuild the manifest from both
+          for attempt in 1 2 3 4 5; do
+            rm -rf /tmp/da; git worktree prune
+            if git fetch -q origin "$EXPORT_BRANCH"; then git worktree add -q --detach /tmp/da FETCH_HEAD; else git worktree add -q --detach /tmp/da "$GITHUB_SHA"; fi
+            mkdir -p /tmp/da/artifacts
+            rsync -a --delete "artifacts/${{ matrix.task }}/" "/tmp/da/artifacts/${{ matrix.task }}/"
+            rsync -a --exclude '/*/' --exclude manifest.json artifacts/ /tmp/da/artifacts/
+            python3 dev/merge_manifest.py artifacts/manifest.json /tmp/da/artifacts/manifest.json "${{ matrix.task }}"
+            ( cd /tmp/da && git add -f artifacts && git commit -qm "dev artifacts: ${{ matrix.task }}" && git push -q origin "HEAD:refs/heads/$EXPORT_BRANCH" ) && break
+            sleep $((RANDOM % 20 + 5))
+          done
+          cd /tmp/da
           git log --oneline | head -3; find artifacts -type f | head -40
 
       - name: Upload run output
