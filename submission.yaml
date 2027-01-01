@@ -17,13 +17,14 @@ env:
   PIN_TASK_FILE_CHARS: "30000"
   # pages of drawings and image files as pictures
   VISION: "1"
+  IMAGE_KEEP: "8"
   # the harness opens the deliverables itself: missing, broken, gap marks, and (DEEP_LEDGER) hollow content
   LEDGER_PUSHES: "3"
   DEEP_LEDGER: "1"
   KEEP_BEST: "1"
   PACK_ZIP: "1"
   # a second engineer, who has not seen the work, checks the finished files against the sources
-  REVIEWS: "1"
+  REVIEWS: "2"
   # reminders for a model that reads and never writes
   WRITE_NUDGE_AT: "0.4"
   LATE_AT: "0.3,0.12"

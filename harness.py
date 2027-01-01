@@ -791,7 +791,8 @@ def reading_pack(files: list[tuple[str, str]], room: int, task: str = "") -> tup
 # saved value, text under a binary ending, an empty drawing or model, a file unchanged since the start. 34 of the 60
 # files of the 1 January run had the right name and were hollow.
 DEEP_LEDGER = os.environ.get("DEEP_LEDGER", "0") not in ("", "0")
-# look: pages of a PDF and image files as pictures (VISION); the newest IMAGE_KEEP stay in the conversation.
+# look: pages of a PDF and image files as pictures (VISION). When there are twice IMAGE_KEEP in the conversation, all but
+# the newest IMAGE_KEEP are taken out at once: every change to an old message makes the provider read the rest anew.
 VISION = os.environ.get("VISION", "0") not in ("", "0")
 IMAGE_KEEP = int(os.environ.get("IMAGE_KEEP", "6"))
 IMAGE_SIDE = int(os.environ.get("IMAGE_SIDE", "1568"))
@@ -836,9 +837,19 @@ limits, the objective to optimise, what has to be reported. Where two documents 
 your own.
 3. Test every hard requirement with code on the delivered file. If there is an objective (cost, weight, length, time), \
 try to find a better solution that still meets every requirement.
-Then answer without calling a tool. First line: VERDICT: ACCEPT or VERDICT: REVISE. Then your findings, the most costly \
-first, at most 12. For each: the file, what is wrong or missing, the evidence (the source, your number against theirs) \
-and what it should be. Report only what you have checked yourself. No praise and no remarks on style."""
+4. Ask what a licensed reviewer would expect to read in this deliverable and does not find: the governing document and \
+revision, the conflict that was settled, the calculation with its inputs, the consequence, who has to act and by when.
+Then answer without calling a tool, in three parts:
+CHECKLIST: one line for each requirement you tested, at least six: requirement | source | your own value or finding | \
+value in the deliverable | MET, NOT MET or NOT SHOWN.
+FINDINGS: for every line that is not MET, the most costly first: the file, what is wrong or missing, the evidence and \
+what it should be. Only what you have checked yourself; no praise, no remarks on style.
+VERDICT: ACCEPT (only if every line is MET) or REVISE."""
+REVIEW_THIN = (
+    "That is no check yet: there is no list of requirements with your own value beside the value in the deliverable. Open"
+    " the sources and the deliverables, test them, and answer with CHECKLIST (at least six lines, each ending in MET, NOT"
+    " MET or NOT SHOWN), FINDINGS and VERDICT."
+)
 REVIEW_START = (
     "\n\n---\nThe other engineer's closing summary:\n{answer}\n\nFiles found in the hand-in folder(s): {files}\n"
     "Check the work now."
@@ -1698,7 +1709,7 @@ class Agent:
     # pictures asked for with look and not yet in the conversation; reviews
     # made, and whether one is under way; files that were there at the start
     self.pictures: list[tuple[str, str]] = []
-    self.reviews, self.reviewing = 0, False
+    self.reviews, self.reviewing = 0, 0  # reviewing: 1 and up while a check is under way
     self.stubs: dict[str, str] = {}
     if VISION:
       self.tools.append(LOOK_TOOL)
@@ -1903,6 +1914,11 @@ class Agent:
           continue
         if visible(reply.text) or nudges >= 2:
           if self.reviewing:
+            # a verdict without evidence is no check (2 Jan: "VERDICT: ACCEPT" on a memo worth 0.21)
+            if self.checked_lines(text) < 4 and self.reviewing < 3:
+              self.reviewing += 1
+              self.messages.append({"role": "user", "content": REVIEW_THIN})
+              continue
             return text or self.session.final_message
           push = await (
               self.stage_unfinished() if self.stage else self.unfinished()
@@ -2890,6 +2906,11 @@ class Agent:
     self.pictures.append((f"{path}, {what}", url))
     return f"{what}; the picture follows."
 
+  @staticmethod
+  def checked_lines(text: str) -> int:
+    """Lines of a checklist: those that end in MET, NOT MET or NOT SHOWN."""
+    return len(re.findall(r"^.*\b(?:MET|NOT SHOWN)\b[\s|*.`]*$", text or "", re.M))
+
   def show_pictures(self) -> None:
     """Adds the pictures asked for to the conversation, and takes the oldest ones out."""
     if self.pictures:
@@ -2899,7 +2920,14 @@ class Agent:
         content.append({"type": "image_url", "image_url": {"url": url}})
       self.messages.append({"role": "user", "content": content})
       self.pictures = []
-    self.drop_pictures(IMAGE_KEEP)
+    count = sum(
+        part.get("type") == "image_url"
+        for m in self.messages
+        if isinstance(m.get("content"), list)
+        for part in m["content"]
+    )
+    if count > 2 * IMAGE_KEEP:
+      self.drop_pictures(IMAGE_KEEP)
 
   def drop_pictures(self, keep: int) -> bool:
     """Replaces all but the newest `keep` pictures by a line of text."""
@@ -2938,7 +2966,7 @@ class Agent:
     files = [f"{f['name']} ({f['size']} bytes)" for f in (state or {}).get("files") or []]
     kept = (self.messages, self.prompt_tokens, self.pages, list(self.written), self.absent, self.ended)
     deadline, final = self.session.deadline, self.session.final_message
-    self.reviewing, self.pages, self.absent, self.pictures = True, {}, [], []
+    self.reviewing, self.pages, self.absent, self.pictures = 1, {}, [], []
     if left is not None:
       self.session.deadline = min(deadline, time.monotonic() + max(left * REVIEW_SHARE, 2 * self.finish_margin))
     start = REVIEW_START.format(answer=clip(answer or "(none)", 6000), files=", ".join(files[:40]) or "(look for them)")
@@ -2955,10 +2983,15 @@ class Agent:
     finally:
       (self.messages, self.prompt_tokens, self.pages, self.written, self.absent, self.ended) = kept
       self.session.deadline, self.session.final_message = deadline, final
-      self.reviewing, self.pictures = False, []
-    verdict = re.search(r"VERDICT:\W*(ACCEPT|REVISE)", findings or "", re.I)
-    await self.session.log(f"review {self.reviews}: {verdict.group(1).upper() if verdict else 'no verdict'}: {(findings or '')[:600]}")
-    if not findings or (verdict and verdict.group(1).upper() == "ACCEPT"):
+      self.reviewing, self.pictures = 0, []
+    findings = findings or ""
+    lines, bad = self.checked_lines(findings), len(re.findall(r"\bNOT (?:MET|SHOWN)\b", findings))
+    accept = re.search(r"VERDICT:\W*ACCEPT", findings, re.I) and not bad
+    await self.session.log(
+        f"review {self.reviews}: {lines} lines, {bad} not met, {'accepted' if accept else 'sent back'}:"
+        f" {findings[:3000]}"
+    )
+    if not findings.strip() or accept:
       return None
     return REVIEW_BACK.format(findings=clip(findings, 12000))
 
