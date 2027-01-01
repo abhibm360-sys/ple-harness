@@ -35,7 +35,7 @@ def main():
     rows = []
     try:
         for p, v in walk(json.load(open(os.path.join(run, "results.json")))):
-            if re.search(r"reward|score|mean|error|status|unmeasured|exception|attempt|minutes|sec", p, re.I):
+            if re.search(r"reward|score|mean|error|status|unmeasured|exception|attempt|minutes|sec|token|cost|usage", p, re.I):
                 rows.append(f"{p} = {str(v)[:160]}")
     except (OSError, ValueError) as exc:
         rows.append(f"results.json: {exc}")
