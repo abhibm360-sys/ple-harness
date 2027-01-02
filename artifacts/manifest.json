@@ -1,0 +1,55 @@
+{
+  "format": 1,
+  "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+  "created": "2027-01-02T00:35:04Z",
+  "harness": {
+    "name": "plumbline",
+    "model_api": "gemini/gemini-3.5-flash-lite",
+    "tree": "16b00222df783df9373fdb5755ee94935774c337086815f04ff3574b5927ce11",
+    "files": {
+      ".github/nightly-queue.txt": "100644 f8feac4cd3a1aad117df18d2e55282cea2650971",
+      ".github/workflows/dev-eval.yml": "100644 708d0b51f6ca3f7758674dd5d1cea6ba53689512",
+      ".gitignore": "100644 fda3ba9bfb473fac576abce66431240652b74131",
+      "LICENSE": "100644 261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64",
+      "README.md": "100644 90e1d498dd366855a927d460bcccaa996b3a3b42",
+      "dev/annotate.py": "100644 f688e3206745ede751a680b17ed0b3bbf144ab81",
+      "dev/free_proxy.py": "100644 f63ebc4fe9d5f561514f472106b08e813275f60a",
+      "dev/merge_manifest.py": "100644 fec97067c54c2d78701ee9123c4b95a0db3b5893",
+      "dev/submission-small-context.yaml": "100644 8b2cec5e0e15d74b128a7a214d9a7b060a285013",
+      "dev/tests/sim_budget.py": "100644 cb46171ec508d41018a5a50a97c5af8c106bf4e6",
+      "dev/tests/sim_guard.py": "100644 5741c325d0c74efc73f7e068889bbc1f67b585f0",
+      "dev/tests/sim_keep.py": "100644 b534f8d8af35bba2e124c44912e9aeb87b86fb7e",
+      "dev/tests/sim_ledger.py": "100644 282f7cda77be4891cc2bf83704cb6ae7fd5ce85a",
+      "dev/tests/sim_pages.py": "100644 67f6777b169bede6106a9ea288568990375952b9",
+      "dev/tests/sim_preload.py": "100644 05f2229ee43d45a400b1e77f5860aa118ec66cf9",
+      "dev/tests/sim_skeleton.py": "100644 6dff9e4c5a5d36a42d005cd06259a21e8b3e57d6",
+      "dev/tests/sim_stages.py": "100644 43d8cc55bdca7457483cfc0537519cc168770879",
+      "dev/tests/sim_stages_kit.py": "100644 8208d3d066b100fa3ae494faf8b2a754bb53db23",
+      "dev/tests/sim_stalls.py": "100644 dcf0afc4aceb9a90f8f807b9268c34ca3320cf62",
+      "dev/tests/sim_wide.py": "100644 1f4080b23689917e334f572827d349b4fa4d3d95",
+      "harness.py": "100644 5ecc920378fe478d56aedd9aa3d03386deafebf5",
+      "requirements.txt": "100644 70d3f0aa5b91e8c332d9595786e9f0c2a9cfb6f7",
+      "serve.py": "100644 e1ccb0854dc8438d194d69acdd1d043f993af44b",
+      "submission.yaml": "100644 8bd7e05e8c269ec3ddee846c9a3429771a7d1f4d",
+      "taskbridge.py": "100644 26cc3d6cf8dbcaed859731ce9a6881f4ca8bfe40"
+    },
+    "commit": "3659ec6e61319706af545412eb661694ef818154",
+    "dirty": false
+  },
+  "tasks": {
+    "roof-deck-design": {
+      "run": "roof-deck-design",
+      "trial": "roof-deck-design__kjfnSS2",
+      "ended": "ok",
+      "reward": 0.152381,
+      "tree": "16b00222df783df9373fdb5755ee94935774c337086815f04ff3574b5927ce11",
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {
+        "filesystem/final_batch4__structural_task7_roof_deck_design__blind/output/submission.zip": "bb21276fec76393ae1abef6da9717f73db1b3c82"
+      },
+      "final_message": "15673e2e8db5ba00e403b9205b1e64eb6cd62fa0",
+      "deleted": [],
+      "skipped": []
+    }
+  }
+}
