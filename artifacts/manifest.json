@@ -1,7 +1,7 @@
 {
   "format": 1,
   "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
-  "created": "2027-01-02T10:52:01Z",
+  "created": "2027-01-02T11:48:57Z",
   "harness": {
     "name": "plumbline",
     "model_api": "gemini/gemini-3.5-flash-lite",
@@ -222,6 +222,22 @@
         "filesystem/test.docx": "22c4814331d179a36adcfa52f17fca9a7986cba9"
       },
       "final_message": "69aa2bd38a370799777f917faeb83740bac870fc",
+      "deleted": [],
+      "skipped": []
+    },
+    "footing-settlement-verification": {
+      "run": "footing-settlement-verification",
+      "trial": "footing-settlement-verification__arA8xFy",
+      "ended": "ok",
+      "reward": 0.306452,
+      "tree": "12d4ebeef138916f2fa113a37188f712b5ee6cecf082589eb3e67cba321b1abb",
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {
+        "filesystem/Thelbridge_Verification_Memo_Item051_BlockC.docx": "7a3556fe09f8fa1f168f36d5cbc651a0d6e39c1a",
+        "filesystem/generate_memo.py": "7ed74e23caca33e38a3b6be52a814af1f661ca06",
+        "filesystem/test_deliverable.py": "c2b7d020d6e40a271c1167a7c450acf462a7b466"
+      },
+      "final_message": "2811954f842652802e9ced5bb95b686940f9f519",
       "deleted": [],
       "skipped": []
     }
