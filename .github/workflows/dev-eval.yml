@@ -19,11 +19,19 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "check or eval"
+        description: "check, eval, or regrade (grade a finished run's output again; the harness does not run)"
         required: true
         default: check
         type: choice
-        options: [check, eval]
+        options: [check, eval, regrade]
+      harness_ref:
+        description: "Branch of the entry to run (empty: this branch)"
+        required: false
+        default: ""
+      from_run:
+        description: "regrade only: id of the run whose output is graded again"
+        required: false
+        default: ""
       model_api:
         description: "Model for this run (google-cloud/<id> runs through dev/free_proxy.py on the free key)"
         required: true
@@ -57,7 +65,8 @@ on:
 # TASKS, TRIALS, PARALLEL, MAX_TASK_MIN), so runs can be started without the Actions UI. Runs queue: they share one quota.
 concurrency:
   # eval/x-<model> branches run other models on quotas of their own, so they do not wait for (or cancel) the queue
-  group: dev-eval-${{ (github.ref == 'refs/heads/main' && github.event_name != 'schedule') && 'check' || (startsWith(github.ref, 'refs/heads/eval/x-') && github.ref_name || 'eval') }}
+  # (a run started for such a branch through harness_ref waits in that branch's queue)
+  group: dev-eval-${{ (github.event_name == 'workflow_dispatch' && startsWith(inputs.harness_ref, 'eval/x-')) && inputs.harness_ref || (github.ref == 'refs/heads/main' && github.event_name != 'schedule') && 'check' || (startsWith(github.ref, 'refs/heads/eval/x-') && github.ref_name || 'eval') }}
   cancel-in-progress: false
 
 env:
@@ -70,6 +79,7 @@ env:
   PARALLEL: ${{ inputs.parallel || '1' }}
   MAX_TASK_MIN: ${{ inputs.max_task_min || '300' }}
   EXPORT_BRANCH: ${{ inputs.export_branch || 'dev-artifacts' }}
+  FROM_RUN: ${{ inputs.from_run }}
 
 jobs:
   plan:
@@ -134,6 +144,7 @@ jobs:
     timeout-minutes: 355
     permissions:
       contents: write   # EXPORT=1 runs commit artifacts/ to the dev-artifacts branch
+      actions: read     # regrade reads the output of an earlier run
     env:
       EXPORT: ${{ needs.plan.outputs.export }}
       MODE: ${{ needs.plan.outputs.mode }}
@@ -158,6 +169,15 @@ jobs:
         with:
           path: ple-harness
           fetch-depth: 0
+          ref: ${{ inputs.harness_ref || github.sha }}
+
+      - name: Check out this workflow's own scripts
+        uses: actions/checkout@v4
+        with:
+          path: ci
+
+      - name: Note the entry's commit
+        run: echo "ENTRY_SHA=$(git -C ple-harness rev-parse HEAD)" | tee -a "$GITHUB_ENV"
 
       - name: Check out the kit
         run: git clone --depth 1 --branch "$KIT_REF" https://github.com/google-research/ple ple
@@ -165,6 +185,11 @@ jobs:
       - name: Install uv and Harbor
         uses: astral-sh/setup-uv@v5
       - run: uv tool install "harbor==${HARBOR_VERSION}" --with websockets
+
+      - name: Names must resolve where the grader runs (before any model call is spent)
+        if: env.MODE != 'check'
+        run: |
+          bash ci/.github/ci/names.sh ensure || { echo "::error::no name lookup inside containers on this machine: run this job again"; exit 1; }
 
       - name: Set the model for this run
         run: |
@@ -180,10 +205,10 @@ jobs:
       # EXPORT=1 (the final run): the entry runs exactly as committed, and eval/run.py's own export goes to the
       # dev-artifacts branch, task by task. The harness never sees that folder (the build strips artifacts/).
       - name: Bring the artifacts exported so far
-        if: env.MODE == 'eval' && env.EXPORT == '1'
+        if: env.MODE != 'check' && env.EXPORT == '1'
         working-directory: ple-harness
         run: |
-          git diff --quiet "$GITHUB_SHA" -- . || { echo "::error::a final run must use the committed entry unchanged (same MODEL_API, MAX_TASK_MIN=0)"; exit 1; }
+          git diff --quiet "$ENTRY_SHA" -- . || { echo "::error::a final run must use the committed entry unchanged (same MODEL_API, MAX_TASK_MIN=0)"; exit 1; }
           if git fetch -q origin "$EXPORT_BRANCH"; then git checkout -q FETCH_HEAD -- artifacts && git reset -q; fi
           ls artifacts 2>/dev/null || echo "none yet"
 
@@ -199,7 +224,7 @@ jobs:
       - name: Write local.env from secrets
         run: |
           : "${GEMINI_API_KEY:?Add the GEMINI_API_KEY repository secret}"
-          if [ "$MODE" = "eval" ]; then : "${HF_TOKEN:?Add the HF_TOKEN repository secret (needed for the dev-set evaluation)}"; fi
+          if [ "$MODE" != "check" ]; then : "${HF_TOKEN:?Add the HF_TOKEN repository secret (needed for the dev-set evaluation)}"; fi
           if [[ "$MODEL_API" == google-cloud/* ]]; then
             GEMINI_API_KEY="$GEMINI_API_KEY" MODEL_PROXY_KEY="$MODEL_PROXY_KEY" PACE_SHARE="$PACE_SHARE" \
               nohup python3 ple-harness/dev/free_proxy.py > proxy.log 2>&1 &
@@ -245,6 +270,20 @@ jobs:
           done
           exit 1
 
+      - name: grade an earlier run's output again
+        if: env.MODE == 'regrade'
+        working-directory: ple
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          T="${{ matrix.task }}"; mkdir -p /tmp/got runs
+          gh run download "$FROM_RUN" -R "$GITHUB_REPOSITORY" -n "run-$T" -D /tmp/got
+          D=/tmp/got; [ -f "$D/results.json" ] || D="/tmp/got/$T"
+          mv "$D" "runs/$T"
+          python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print("graded for", r.get("submission_dir"), r.get("model"))' "runs/$T/results.json"
+          uv run python eval/run.py --regrade "runs/$T" --env-file local.env || echo "::warning::still unmeasured"
+
       - name: eval one dev task
         if: env.MODE == 'eval'
         working-directory: ple
@@ -265,9 +304,14 @@ jobs:
           print("```json"); print(json.dumps(r, indent=1)[:6000]); print("```")
           PY
           [ "$rc" -eq 0 ] || echo "::warning::eval exited $rc (a task may be unmeasured; see results.json)"
+          # the grader lost the network on this machine: repair the lookup and grade once more; the harness does not run again
+          if grep -q '"grader failed' "runs/${{ matrix.task }}/results.json"; then
+            bash ../ci/.github/ci/names.sh ensure
+            uv run python eval/run.py --regrade "runs/${{ matrix.task }}" --env-file local.env || true
+          fi
 
       - name: Show harness logs
-        if: always() && env.MODE == 'eval'
+        if: always() && env.MODE != 'check'
         working-directory: ple
         run: |
           shopt -s nullglob globstar
@@ -299,7 +343,7 @@ jobs:
           done
 
       - name: Outcome as annotations (readable over the REST API)
-        if: always() && env.MODE == 'eval'
+        if: always() && env.MODE != 'check'
         run: python3 ple-harness/dev/annotate.py "ple/runs/${{ matrix.task }}" proxy.log || true
 
       - name: Proxy log (pacing, retries)
@@ -310,7 +354,7 @@ jobs:
           grep -v " -> 200" proxy.log | tail -n 60
 
       - name: Commit the exported artifacts to dev-artifacts
-        if: env.MODE == 'eval' && env.EXPORT == '1'
+        if: env.MODE != 'check' && env.EXPORT == '1'
         working-directory: ple-harness
         run: |
           [ -f artifacts/manifest.json ] || { echo "::error::no artifacts exported"; exit 1; }
@@ -318,7 +362,7 @@ jobs:
           # jobs may run side by side: take the newest state of the branch, add this task's folder, rebuild the manifest from both
           for attempt in 1 2 3 4 5; do
             rm -rf /tmp/da; git worktree prune
-            if git fetch -q origin "$EXPORT_BRANCH"; then git worktree add -q --detach /tmp/da FETCH_HEAD; else git worktree add -q --detach /tmp/da "$GITHUB_SHA"; fi
+            if git fetch -q origin "$EXPORT_BRANCH"; then git worktree add -q --detach /tmp/da FETCH_HEAD; else git worktree add -q --detach /tmp/da "$ENTRY_SHA"; fi
             mkdir -p /tmp/da/artifacts
             rsync -a --delete "artifacts/${{ matrix.task }}/" "/tmp/da/artifacts/${{ matrix.task }}/"
             rsync -a --exclude '/*/' --exclude manifest.json artifacts/ /tmp/da/artifacts/
@@ -330,7 +374,7 @@ jobs:
           git log --oneline | head -3; find artifacts -type f | head -40
 
       - name: Upload run output
-        if: always() && env.MODE == 'eval'
+        if: always() && env.MODE != 'check'
         uses: actions/upload-artifact@v4
         with:
           name: run-${{ matrix.task }}
