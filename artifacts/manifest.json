@@ -1,7 +1,7 @@
 {
   "format": 1,
   "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
-  "created": "2027-01-02T11:48:57Z",
+  "created": "2027-01-02T12:17:24Z",
   "harness": {
     "name": "plumbline",
     "model_api": "gemini/gemini-3.5-flash-lite",
@@ -238,6 +238,23 @@
         "filesystem/test_deliverable.py": "c2b7d020d6e40a271c1167a7c450acf462a7b466"
       },
       "final_message": "2811954f842652802e9ced5bb95b686940f9f519",
+      "deleted": [],
+      "skipped": []
+    },
+    "solar-supplemental-review": {
+      "run": "solar-supplemental-review",
+      "trial": "solar-supplemental-review__uiQyHTe",
+      "ended": "ok",
+      "reward": 0.181818,
+      "tree": "12d4ebeef138916f2fa113a37188f712b5ee6cecf082589eb3e67cba321b1abb",
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {
+        "filesystem/Bramwick_Commons_Screen_Memo.docx": "977818f010bbc461a4ffc7c7b90c9e94bba28ca2",
+        "filesystem/Bramwick_Commons_Screening_Memo.docx": "977818f010bbc461a4ffc7c7b90c9e94bba28ca2",
+        "filesystem/Studies/Bramwick_Commons_Screen_Memo.docx": "977818f010bbc461a4ffc7c7b90c9e94bba28ca2",
+        "filesystem/Studies/Bramwick_Commons_Screening_Memo.docx": "977818f010bbc461a4ffc7c7b90c9e94bba28ca2"
+      },
+      "final_message": "3a994db85726d240b458e7e5fc2ad1e11bab9139",
       "deleted": [],
       "skipped": []
     }
