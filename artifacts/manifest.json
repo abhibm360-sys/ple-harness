@@ -1,7 +1,7 @@
 {
   "format": 1,
   "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
-  "created": "2027-01-02T10:18:22Z",
+  "created": "2027-01-02T10:39:24Z",
   "harness": {
     "name": "plumbline",
     "model_api": "gemini/gemini-3.1-flash-lite",
@@ -193,6 +193,21 @@
         "filesystem/Halbray_Backfeed_Reply.docx": "35c16ad0f6804579dd9b8d546b66bce74f71dc13"
       },
       "final_message": "bdef210f5dcb9c308c90def03d204c616ba4ee51",
+      "deleted": [],
+      "skipped": []
+    },
+    "emergency-spillway-check": {
+      "run": "emergency-spillway-check",
+      "trial": "emergency-spillway-check__L2mrMEv",
+      "ended": "ok",
+      "reward": 0.162162,
+      "tree": "398b798e60d44287f222ad9cc4216445650d49de20a051dcbf67d3e4b53cc8c3",
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {
+        "filesystem/Correspondence/DSR_Ph3_Resubmittal_Tracker.xlsx": "b9e4c1d9e0386be30aadf308ca13bcae708a73f8",
+        "filesystem/Memo_to_Callaway_Spillway_2026-10-31.docx": "a06d035a967e7bfe47c412e0aae03288ccb7248d"
+      },
+      "final_message": "8f9de9c726bee446a0e4f1c6048ccd37cdc6bec2",
       "deleted": [],
       "skipped": []
     }
