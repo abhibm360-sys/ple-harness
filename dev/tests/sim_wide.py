@@ -122,6 +122,9 @@ async def main():
     serve.TURN_BUDGET = 20; step = lambda n: [reply([("bash", {"command": f"echo {k}"})]) for k in range(n)]
     ag, out, seen = await run(Real(folder()[0], "Answer in one line."), step(11) + [reply(text="First version.")] + step(2) + [reply(text=TABLE + "x | y | 1 | 2 | NOT MET\n")] * 2 + [reply([("bash", {"command": "echo fixed"})]), reply(text="Corrected.")] + step(20))
     check(f"a turn budget keeps turns for the check and the corrections ({out}, {ag.turns} turns, {len(seen)} calls)", out == "Corrected." and ag.reviews == 1 and ag.turns < 20 and any("x | y | 1 | 2 | NOT MET" in str(m.get("content")) for m in seen[-1][1]))
+    ag, out, seen = await run(Real(folder()[0], "Answer in one line."), step(11) + [reply(text="First version.")] + step(3) + [reply(text="Own results: load 43.7 by rev 2.")] + [reply([("bash", {"command": "echo compared"})]), reply(text="Compared and corrected.")] + step(20))
+    said = next((m["content"] for m in seen[-1][1] if "independent engineer" in str(m.get("content"))), "")
+    check(f"a checker without turns to compare hands over its own results, and says what they are ({out})", out == "Compared and corrected." and "load 43.7 by rev 2" in said and "value by value" in said and "own results so far" in seen[15][1][-1]["content"])
     serve.TURN_BUDGET = 0
     sess = Real(folder()[0], "Answer in one line.", left=300.0); ag, out, seen = await run(sess, [reply(text="Short of time.")]); check("no check when the time is nearly over", out == "Short of time." and len(seen) == 1)
     root, t, text = folder(); sess = Real(root, text); good = [(a, {**b, "path": f"{t}/output/" + b["path"].split("/")[-1]}) for a, b in good]
