@@ -897,6 +897,15 @@ REVIEW_THIN = (
     " the sources and the deliverables, test them, and answer with CHECKLIST (at least six lines, each ending in MET, NOT"
     " MET or NOT SHOWN), FINDINGS and VERDICT, and nothing else."
 )
+# the checker had no turns left to open the files: its own results are still
+# worth a comparison, if the engineer is told what they are
+REVIEW_ALONE = (
+    "An independent engineer has worked out the governing results from the task statement and the source documents, without"
+    " seeing your work:\n\n{findings}\n\nHold your deliverables against this, value by value and choice by choice, with"
+    " code where you can. Where you differ, do not assume that either of you is right: go back to the source, find out who is,"
+    " and correct the files if it was you. Add what the other engineer used and your files do not show. Then check names,"
+    " formats and required fields on the delivered files again and answer with your summary."
+)
 REVIEW_BACK = (
     "A checking engineer who had not seen your work went through the deliverables and reports:\n\n{findings}\n\n"
     "Go through the findings one by one. Check each against the source, correct the files where it is right, and keep your"
@@ -3121,8 +3130,10 @@ class Agent:
         },
     ]
     await self.session.log(f"review {self.reviews}: started")
+    alone = False
     try:
       findings = await self.loop()
+      alone = self.reviewing == 1  # ended before it saw the files
     except Exception as exc:  # pylint: disable=broad-except
       await self.session.log(f"review: failed ({type(exc).__name__}: {exc})"[:300])
       findings = ""
@@ -3131,6 +3142,9 @@ class Agent:
       self.session.deadline, self.session.final_message = deadline, final
       self.reviewing, self.pictures = 0, []
     findings = findings or ""
+    if alone and findings.strip():
+      await self.session.log(f"review {self.reviews}: own results only, handed over: {findings[:3000]}")
+      return REVIEW_ALONE.format(findings=clip(findings, 12000))
     lines, bad = self.checked_lines(findings), len(re.findall(r"\bNOT (?:MET|SHOWN)\b", findings))
     accept = not bad and (lines > 3 or re.search(r"VERDICT:\W*ACCEPT", findings, re.I))
     await self.session.log(
@@ -3153,7 +3167,11 @@ class Agent:
     self.messages.append({
         "role": "user",
         "content": (
-            f"{why} Stop now and answer with your verdict line and the"
+            f"{why} Stop now and answer with your own results so far: the"
+            " governing documents and revisions, each number or choice with its"
+            " source, and the points where the sources disagree."
+            if self.reviewing == 1
+            else f"{why} Stop now and answer with your verdict line and the"
             " findings you have checked so far."
             if self.reviewing
             else f"{why} Stop working now and answer with your final "
